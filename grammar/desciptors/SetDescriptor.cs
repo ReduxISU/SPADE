@@ -84,15 +84,24 @@ class SetDescriptor
     {
         Func<UtilCollection, bool> _isMember = (a) =>
         {
-            foreach (UtilCollection item in a)
+            // Each member is an unordered pair {x,y}: one element x from the left set and one
+            // element y from the right, like the edge {a,b}. A list such as (a,b) is an ordered
+            // pair and belongs to cross, and a plain value is not an edge.
+            if (a.IsValue() || a.IsOrdered()) return false;
+
+            // {a,a} reads as {a}, so a pair has 1 element (x = y, which must then be in both
+            // sets) or 2 (one from each side, either way round). {} and {a,b,c} are not pairs.
+            List<UtilCollection> items = a.ToList();
+            if (items.Count == 1)
             {
-                if (!item.IsOrdered()) return false;
-                if (!isMember(item) && !other.isMember(item))
-                {
-                    return false;
-                }
+                return isMember(items[0]) && other.isMember(items[0]);
             }
-            return true;
+            if (items.Count == 2)
+            {
+                return (isMember(items[0]) && other.isMember(items[1]))
+                    || (isMember(items[1]) && other.isMember(items[0]));
+            }
+            return false;
         };
         Func<UtilCollection> _genSet = () =>
         {
