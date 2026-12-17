@@ -24,10 +24,11 @@ class SetDescriptor
     // {(e,w) | ...}. Errors about them belong to the part the nested set constrains.
     public HashSet<string> declaredNames = new();
 
-    // The finite collection this descriptor stands for, when it names one: "N", a literal such as {1,2}, or a union or
-    // intersection of those. Null for int, cross products and nested definitions, whose members can only be tested
-    // one at a time. A multiset subset constraint uses it to compare how often each element occurs (#1).
-    public Func<UtilCollection>? collection;
+    // The multiset this descriptor stands for, so a multiset subset constraint can compare how often each element
+    // occurs (#1): a name whose value is a multiset, or a union or intersection of only those. It gives null for
+    // anything without counts (plain sets, lists, int, cross products, nested definitions, or a mix of a multiset
+    // and one of these), whose members can only be tested one at a time.
+    public Func<UtilCollection?> multiset = () => null;
 
     public SetDescriptor(Dictionary<String, UtilCollection> _map)
     {
@@ -56,7 +57,7 @@ class SetDescriptor
         map = _map;
         isMember = (checkedColl) => collection.Contains(checkedColl);
         genSet = () => collection;
-        this.collection = () => collection;
+        multiset = () => MultisetOrNull(collection);
     }
 
     public SetDescriptor(Dictionary<String, UtilCollection> _map, String name)
@@ -65,7 +66,7 @@ class SetDescriptor
         isMember = (checkedColl) => map[name].Contains(checkedColl);
         genSet = () => map[name];
         missing = (checkedColl) => map[name].Contains(checkedColl) ? null : (ConstraintDescriptor.Describe(checkedColl), name);
-        collection = () => map[name];
+        multiset = () => MultisetOrNull(map[name]);
     }
 
     public SetDescriptor(Dictionary<String, UtilCollection> _map, BuiltInSet builtInSet)
@@ -228,7 +229,7 @@ class SetDescriptor
         Func<UtilCollection> _genSet = () => genSet().Union(other.genSet());
         // Missing from both sides; the left one is named.
         Func<UtilCollection, (string Value, string Part)?> _missing = (a) => missing(a) ?? other.missing(a);
-        return new SetDescriptor(this, other, _isMember, _genSet, _missing) { collection = Combined(other, (a, b) => a.Union(b)) };
+        return new SetDescriptor(this, other, _isMember, _genSet, _missing) { multiset = Combined(other, (a, b) => a.Union(b)) };
     }
 
     public SetDescriptor Intersect(SetDescriptor other)
@@ -236,13 +237,18 @@ class SetDescriptor
         Func<UtilCollection, bool> _isMember = (a) => isMember(a) && other.isMember(a);
         Func<UtilCollection> _genSet = () => genSet().Intersect(other.genSet());
         Func<UtilCollection, (string Value, string Part)?> _missing = (a) => !isMember(a) ? missing(a) : other.missing(a);
-        return new SetDescriptor(this, other, _isMember, _genSet, _missing) { collection = Combined(other, (a, b) => a.Intersect(b)) };
+        return new SetDescriptor(this, other, _isMember, _genSet, _missing) { multiset = Combined(other, (a, b) => a.Intersect(b)) };
     }
 
-    private Func<UtilCollection>? Combined(SetDescriptor other, Func<UtilCollection, UtilCollection, UtilCollection> op)
+    private static UtilCollection? MultisetOrNull(UtilCollection collection)
     {
-        Func<UtilCollection>? mine = collection, theirs = other.collection;
-        return mine == null || theirs == null ? null : () => op(mine(), theirs());
+        return collection.IsMultiset() ? collection : null;
+    }
+
+    // Union and Intersect throw when the two sides are different kinds, so op only runs on two multisets.
+    private Func<UtilCollection?> Combined(SetDescriptor other, Func<UtilCollection, UtilCollection, UtilCollection> op)
+    {
+        return () => multiset() is UtilCollection mine && other.multiset() is UtilCollection theirs ? op(mine, theirs) : null;
     }
 
 }
