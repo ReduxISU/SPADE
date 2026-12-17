@@ -239,8 +239,9 @@ public class DefinitionDescription
             {
                 if (obj.shaped() != null)
                 {
-                    // The element type and sizes belong to the constraint that gives the kind.
-                    if (type == null)
+                    // The first shape gives the kind, element type and sizes, and the tensor parsing returns. It also
+                    // says more than a plain "is list" written before it.
+                    if (type == null || (type == PartKind.List && shape == null))
                     {
                         shape = ShapeDescriptor.Read(obj.shaped(), definition);
                         type = shape.Head == "list" ? PartKind.List : PartKind.Tensor;

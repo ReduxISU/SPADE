@@ -107,7 +107,9 @@ class ConstraintDescriptor
             case "is":
                 if (shape != null)
                 {
-                    tensors![term] = shape.Check(term, map[term], sizes, (reason, element) => Failure(reason, element));
+                    // Every shape is checked, but the first one gives the tensor, as it gives the description's
+                    // element type and rank (see DefinitionDescription.Classify).
+                    tensors!.TryAdd(term, shape.Check(term, map[term], sizes, (reason, element) => Failure(reason, element)));
                 }
                 else if (built_in != null)
                     switch (built_in)

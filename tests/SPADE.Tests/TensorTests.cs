@@ -536,6 +536,36 @@ public class TensorTests
         Assert.Equal(ScalarType.String, e["C"].ElementType);
     }
 
+    // With several shapes on one part, every one is checked, and the first is both what the description reports and
+    // what GetTensor returns (review on #47).
+    [Theory]
+    [InlineData("C is tensor 2 string, C is matrix int", "((1,2),(3,4))", ScalarType.String, 2)]
+    [InlineData("C is matrix int, C is tensor 2 string", "((1,2),(3,4))", ScalarType.Int, 2)]
+    [InlineData("C is matrix number, C is matrix int size 2 2", "((1,2),(3,4))", ScalarType.Number, 2)]
+    [InlineData("C is list, C is matrix int", "((1,2),(3,4))", ScalarType.Int, 2)]
+    [InlineData("C is matrix int, C is list", "((1,2),(3,4))", ScalarType.Int, 2)]
+    [InlineData("C is list int, C is matrix int", "()", ScalarType.Int, 1)]
+    [InlineData("C is matrix int, C is list int", "()", ScalarType.Int, 2)]
+    public void DescriptionAndTensorAgreeWhenAPartHasSeveralTypes(string constraints, string instance, ScalarType element, int rank)
+    {
+        StringParser parser = new($"{{C | {constraints}}}");
+        Tensor tensor = parser.parse(instance).GetTensor("C");
+
+        Assert.Equal(element, tensor.ElementType);
+        Assert.Equal(rank, tensor.Rank);
+        Assert.Equal(tensor.ElementType, parser.Definition["C"].ElementType);
+        Assert.Equal(tensor.Rank, parser.Definition["C"].Rank);
+        Assert.Equal(tensor, parser.GetTensor("C"));
+    }
+
+    [Fact]
+    public void EveryShapeOfAPartIsChecked()
+    {
+        StringParser parser = new("{C | C is tensor 2 string, C is matrix int}");
+        SpadeParseException e = Assert.Throws<SpadeParseException>(() => parser.parse("((1,x))"));
+        Assert.Equal("Constraint C is matrix int failed: element (1,2) of C is not an int", e.Message);
+    }
+
     [Fact]
     public void ShapeWordsAreReserved()
     {
