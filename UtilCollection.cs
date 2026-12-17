@@ -28,6 +28,17 @@ public class UtilCollection
     private bool isOrdered;
     private bool isValue;
 
+    // A multiset keeps every occurrence in `list`, in input order, and how often each element
+    // occurs in `counts` (#1). It is unordered, like a set.
+    private bool isMultiset;
+    private Dictionary<UtilCollection, int>? counts;
+
+    // For a set read from an instance string: every element as written, duplicates included,
+    // so the set can still be read as a multiset if its definition says so. Null until there is
+    // a duplicate, since until then it would hold the same elements as `set`.
+    private List<UtilCollection>? occurrences;
+    private bool tracksOccurrences;
+
     // Set the first time this collection is hashed. A HashSet keeps an element under the hash it
     // had when it went in, so changing the element (or anything inside it) afterwards would leave
     // it under a stale hash, and lookups would quietly miss it. Once frozen, every change throws.
@@ -55,6 +66,10 @@ public class UtilCollection
         value = parsed.value;
         isOrdered = parsed.isOrdered;
         isValue = parsed.isValue;
+        isMultiset = parsed.isMultiset;
+        counts = parsed.counts;
+        occurrences = parsed.occurrences;
+        tracksOccurrences = parsed.tracksOccurrences;
     }
 
     internal static UtilCollection FromValue(string value)
@@ -69,9 +84,18 @@ public class UtilCollection
         return new UtilCollection { list = items, isOrdered = true };
     }
 
+    // A set read from an instance string keeps its elements as written only when some were
+    // duplicates; without duplicates they are just the set's own elements.
     internal static UtilCollection FromSetItems(List<UtilCollection> items)
     {
-        return FromOwnedSet(new HashSet<UtilCollection>(items));
+        UtilCollection result = FromOwnedSet(new HashSet<UtilCollection>(items));
+        result.tracksOccurrences = true;
+        if (result.set!.Count != items.Count)
+        {
+            items.TrimExcess();
+            result.occurrences = items;
+        }
+        return result;
     }
 
     private static UtilCollection FromOwnedSet(HashSet<UtilCollection> items)
@@ -132,14 +156,26 @@ public class UtilCollection
     public void Add(UtilCollection item)
     {
         ThrowIfFrozen();
-        if (isOrdered)
+        if (isMultiset)
+        {
+            (list ??= new()).Add(item);
+            counts![item] = CountOf(item) + 1;
+        }
+        else if (isOrdered)
         {
             (list ??= new()).Add(item);
             index?.Add(item);
         }
         else
         {
-            (set ??= new()).Add(item);
+            set ??= new();
+            if (tracksOccurrences && occurrences == null && set.Contains(item))
+            {
+                // The first duplicate: from here on the elements as written differ from the set's.
+                occurrences = set.ToList();
+            }
+            set.Add(item);
+            occurrences?.Add(item);
         }
     }
 
@@ -147,7 +183,7 @@ public class UtilCollection
     {
         if (isValue) throw new InvalidOperationException("Cannot enumerate over a value");
 
-        if (isOrdered)
+        if (isOrdered || isMultiset)
             return ListOrEmpty.GetEnumerator();
         else
             return SetOrEmpty.GetEnumerator();
@@ -196,8 +232,56 @@ public class UtilCollection
         return isValue;
     }
 
+    public bool IsMultiset()
+    {
+        return isMultiset;
+    }
+
+    /// <summary>
+    /// The same elements as a multiset. For a set read from an instance string, this brings back
+    /// the duplicates the set dropped, so <c>{3,3,2,2}</c> gives four elements. Only for sets and multisets.
+    /// </summary>
+    public UtilCollection AsMultiset()
+    {
+        if (isValue || isOrdered) throw new InvalidOperationException("Only a set can be read as a multiset");
+        if (isMultiset) return this;
+
+        UtilCollection multiset = new UtilCollection { isMultiset = true, counts = new() };
+        foreach (UtilCollection item in occurrences ?? SetOrEmpty.ToList())
+        {
+            multiset.Add(item);
+        }
+        return multiset;
+    }
+
+    /// <summary>How many times item occurs: 0 or 1 in a set, any number in a multiset or list.</summary>
+    public int CountOf(UtilCollection item)
+    {
+        if (isValue) throw new InvalidOperationException("Cannot count in a value");
+        if (isMultiset) return counts!.TryGetValue(item, out int n) ? n : 0;
+        if (isOrdered) return ListOrEmpty.Count(x => x.Equals(item));
+        return SetOrEmpty.Contains(item) ? 1 : 0;
+    }
+
+    /// <summary>
+    /// True if every element occurs in other at least as often as it does here, so the multiset
+    /// {7,7} is in {7,7,1} but not in {7,1}. Only for sets and multisets.
+    /// </summary>
+    public bool IsSubsetOf(UtilCollection other)
+    {
+        if (isValue || isOrdered || other.isValue || other.isOrdered)
+            throw new InvalidOperationException("IsSubsetOf needs two sets or multisets");
+
+        IEnumerable<UtilCollection> distinct = isMultiset ? counts!.Keys : SetOrEmpty;
+        return distinct.All(item => CountOf(item) <= other.CountOf(item));
+    }
+
     public bool Contains(UtilCollection collection)
     {
+        if (isMultiset)
+        {
+            return counts!.ContainsKey(collection);
+        }
         if (isOrdered)
         {
             return ListIndex().Contains(collection);
@@ -221,7 +305,7 @@ public class UtilCollection
     }
     public int Count()
     {
-        if (isOrdered)
+        if (isOrdered || isMultiset)
         {
             return ListOrEmpty.Count;
         }
@@ -239,6 +323,17 @@ public class UtilCollection
     public UtilCollection Intersect(UtilCollection other)
     {
         if (isOrdered != other.isOrdered) throw new InvalidOperationException("Can't take the intersection of a set and a list");
+        if (isMultiset != other.isMultiset) throw new InvalidOperationException("Can't take the intersection of a set and a multiset");
+        if (isMultiset)
+        {
+            // Each element occurs as often as in whichever side has fewer.
+            UtilCollection result = new UtilCollection { isMultiset = true, counts = new() };
+            foreach (UtilCollection item in ListOrEmpty)
+            {
+                if (result.CountOf(item) < other.CountOf(item)) result.Add(item);
+            }
+            return result;
+        }
         if (!isOrdered)
         {
             return FromOwnedSet(SetOrEmpty.Intersect(other.SetOrEmpty).ToHashSet());
@@ -252,6 +347,18 @@ public class UtilCollection
     public UtilCollection Union(UtilCollection other)
     {
         if (isOrdered != other.isOrdered) throw new InvalidOperationException("Can't take the union of a set and a list");
+        if (isMultiset != other.isMultiset) throw new InvalidOperationException("Can't take the union of a set and a multiset");
+        if (isMultiset)
+        {
+            // Each element occurs as often as in whichever side has more.
+            UtilCollection result = new UtilCollection { isMultiset = true, counts = new() };
+            foreach (UtilCollection item in ListOrEmpty) result.Add(item);
+            foreach (UtilCollection item in other.ListOrEmpty)
+            {
+                if (result.CountOf(item) < other.CountOf(item)) result.Add(item);
+            }
+            return result;
+        }
         if (!isOrdered)
         {
             return FromOwnedSet(SetOrEmpty.Union(other.SetOrEmpty).ToHashSet());
@@ -282,12 +389,19 @@ public class UtilCollection
 
         UtilCollection other = (UtilCollection)obj;
 
-        // A value, a list and a set are never equal to each other, even when empty.
-        if (isValue != other.isValue || isOrdered != other.isOrdered) return false;
+        // A value, a list, a set and a multiset are never equal to each other, even when empty.
+        if (isValue != other.isValue || isOrdered != other.isOrdered || isMultiset != other.isMultiset) return false;
 
         if (isValue)
         {
             return value == other.value;
+        }
+
+        if (isMultiset)
+        {
+            return ListOrEmpty.Count == other.ListOrEmpty.Count
+                && counts!.Count == other.counts!.Count
+                && counts.All(entry => other.CountOf(entry.Key) == entry.Value);
         }
 
         if (isOrdered)
@@ -358,6 +472,17 @@ public class UtilCollection
             return hash.ToHashCode();
         }
 
+        if (isMultiset)
+        {
+            // Order-independent, like a set, but every occurrence counts.
+            int total = 0;
+            foreach (UtilCollection item in ListOrEmpty)
+            {
+                total = unchecked(total + item.GetHashCode());
+            }
+            return HashCode.Combine(isOrdered, isMultiset, ListOrEmpty.Count, total);
+        }
+
         // Sets are equal regardless of order, so combine element hashes with
         // an order-independent sum rather than hashing ToString(), which
         // follows insertion order.
@@ -371,6 +496,11 @@ public class UtilCollection
 
     public List<UtilCollection> ToList()
     {
+        if (isMultiset)
+        {
+            // A copy, so changes to it can't get out of step with the counts.
+            return new List<UtilCollection>(ListOrEmpty);
+        }
         if (isOrdered)
         {
             // A copy, so changes to it can't reach a collection that may already be frozen.

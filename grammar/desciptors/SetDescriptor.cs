@@ -16,6 +16,12 @@ class SetDescriptor
 
     public Dictionary<String, UtilCollection> map;
 
+    // The multiset this descriptor stands for, so a multiset subset constraint can compare how often each element
+    // occurs (#1): a name whose value is a multiset, or a union or intersection of only those. It gives null for
+    // anything without counts (plain sets, lists, int, cross products, nested definitions, or a mix of a multiset
+    // and one of these), whose members can only be tested one at a time.
+    public Func<UtilCollection?> multiset = () => null;
+
     public SetDescriptor(Dictionary<String, UtilCollection> _map)
     {
         map = _map;
@@ -34,6 +40,7 @@ class SetDescriptor
         map = _map;
         isMember = (checkedColl) => collection.Contains(checkedColl);
         genSet = () => collection;
+        multiset = () => MultisetOrNull(collection);
     }
 
     public SetDescriptor(Dictionary<String, UtilCollection> _map, String name)
@@ -41,6 +48,7 @@ class SetDescriptor
         map = _map;
         isMember = (checkedColl) => map[name].Contains(checkedColl);
         genSet = () => map[name];
+        multiset = () => MultisetOrNull(map[name]);
     }
 
     public SetDescriptor(Dictionary<String, UtilCollection> _map, BuiltInSet builtInSet)
@@ -53,6 +61,8 @@ class SetDescriptor
     public SetDescriptor(Dictionary<string, UtilCollection> _map, FormatDescriptor formatDescriptor, List<ConstraintDescriptor> constraintDescriptors)
     {
         map = _map;
+        // OrderBy is stable, so the other constraints keep their order.
+        constraintDescriptors = constraintDescriptors.OrderBy(c => c.DeclaresMultiset ? 0 : 1).ToList();
         isMember = (collection) =>
         {
             formatDescriptor.parseFunc(map, collection);
@@ -127,14 +137,25 @@ class SetDescriptor
 
         Func<UtilCollection, bool> _isMember = (a) => isMember(a) || other.isMember(a);
         Func<UtilCollection> _genSet = () => genSet().Union(other.genSet());
-        return new SetDescriptor(map, _isMember, _genSet);
+        return new SetDescriptor(map, _isMember, _genSet) { multiset = Combined(other, (a, b) => a.Union(b)) };
     }
 
     public SetDescriptor Intersect(SetDescriptor other)
     {
         Func<UtilCollection, bool> _isMember = (a) => isMember(a) && other.isMember(a);
         Func<UtilCollection> _genSet = () => genSet().Intersect(other.genSet());
-        return new SetDescriptor(map, _isMember, _genSet);
+        return new SetDescriptor(map, _isMember, _genSet) { multiset = Combined(other, (a, b) => a.Intersect(b)) };
+    }
+
+    private static UtilCollection? MultisetOrNull(UtilCollection collection)
+    {
+        return collection.IsMultiset() ? collection : null;
+    }
+
+    // Union and Intersect throw when the two sides are different kinds, so op only runs on two multisets.
+    private Func<UtilCollection?> Combined(SetDescriptor other, Func<UtilCollection, UtilCollection, UtilCollection> op)
+    {
+        return () => multiset() is UtilCollection mine && other.multiset() is UtilCollection theirs ? op(mine, theirs) : null;
     }
 
 }
