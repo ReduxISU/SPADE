@@ -1,5 +1,6 @@
 ﻿using System.Collections;
 using System.Runtime.Serialization;
+using System.Text;
 
 namespace SPADE;
 
@@ -7,9 +8,22 @@ namespace SPADE;
 
 public class UtilCollection
 {
-    private HashSet<UtilCollection> set = new HashSet<UtilCollection>();
-    private List<UtilCollection> list = new List<UtilCollection>();
+    // Made only when needed: a value uses neither, a set only `set`, a list only `list`. An
+    // instance can hold millions of values, and two empty containers each more than doubled them.
+    private HashSet<UtilCollection>? set;
+    private List<UtilCollection>? list;
     private string? value;
+
+    // Shared stand-ins for a container not made yet. Only ever read, never changed.
+    private static readonly HashSet<UtilCollection> NoSet = new();
+    private static readonly List<UtilCollection> NoList = new();
+
+    // A list's elements, hashed, so Contains on a list takes O(1) on average instead of a scan:
+    // checking "S subset L" for a list L was O(n²). Built on the first Contains, kept in step by
+    // Add, and dropped when an element is replaced. Building it hashes, and so freezes, the
+    // elements (not the list), as putting them in a set would. On a frozen list it never goes
+    // stale, and building it twice from two threads at once only wastes work.
+    private volatile HashSet<UtilCollection>? index;
 
     private bool isOrdered;
     private bool isValue;
@@ -28,37 +42,41 @@ public class UtilCollection
 
     }
 
+    /// <summary>
+    /// Reads an instance string such as <c>({1,2},{(1,2)})</c>. Throws
+    /// <see cref="SpadeParseException"/> if it isn't a well-formed value, set or list.
+    /// See <see cref="InstanceScanner"/> for how whitespace is handled.
+    /// </summary>
     public UtilCollection(string instance)
     {
-        if (instance[0] == '{')
-        {
-            isOrdered = false;
-            isValue = false;
-            instance = instance.Substring(1, instance.Length - 2);
-            while (instance != "")
-            {
-                string item = findMatchingBrace(instance);
-                set.Add(new UtilCollection(item));
-                instance = instance.Substring(item.Length).TrimStart(',');
-            }
-        }
-        else if (instance[0] == '(')
-        {
-            isOrdered = true;
-            isValue = false;
-            instance = instance.Substring(1, instance.Length - 2);
-            while (instance != "")
-            {
-                string item = findMatchingBrace(instance);
-                list.Add(new UtilCollection(item));
-                instance = instance.Substring(item.Length).TrimStart(',');
-            }
-        }
-        else
-        {
-            isValue = true;
-            value = instance;
-        }
+        UtilCollection parsed = InstanceScanner.Parse(instance);
+        set = parsed.set;
+        list = parsed.list;
+        value = parsed.value;
+        isOrdered = parsed.isOrdered;
+        isValue = parsed.isValue;
+    }
+
+    internal static UtilCollection FromValue(string value)
+    {
+        return new UtilCollection { value = value, isValue = true };
+    }
+
+    // The scanner's own lists, taken over rather than copied: nothing else holds them.
+    internal static UtilCollection FromListItems(List<UtilCollection> items)
+    {
+        items.TrimExcess();
+        return new UtilCollection { list = items, isOrdered = true };
+    }
+
+    internal static UtilCollection FromSetItems(List<UtilCollection> items)
+    {
+        return FromOwnedSet(new HashSet<UtilCollection>(items));
+    }
+
+    private static UtilCollection FromOwnedSet(HashSet<UtilCollection> items)
+    {
+        return new UtilCollection { set = items };
     }
 
     public UtilCollection(HashSet<string> set_)
@@ -94,55 +112,20 @@ public class UtilCollection
         isOrdered = false;
     }
 
-    private string findMatchingBrace(string instance)
-    {
-        Dictionary<char, char> braces = new Dictionary<char, char>
-        {
-            { '(', ')' },
-            { '{', '}' },
-        };
-
-        if (!braces.ContainsKey(instance[0]))
-        {
-            return instance.Split(',')[0];
-        }
-
-        Stack<char> stack = new Stack<char>();
-
-        for (int i = 0; i < instance.Length; i++)
-        {
-            if (braces.ContainsKey(instance[i]))
-            {
-                stack.Push(instance[i]);
-            }
-            else if (braces.Values.Contains(instance[i]))
-            {
-                char openBracket = stack.Pop();
-                if (braces[openBracket] != instance[i])
-                {
-                    throw new Exception("Braces not matched");
-                }
-                if (stack.Count() == 0)
-                {
-                    return instance.Substring(0, i + 1);
-                }
-            }
-        }
-        throw new Exception("Braces not matched");
-    }
-
     public UtilCollection this[int index]
     {
         get
         {
             if (!isOrdered) throw new InvalidOperationException("Cannot index into a set");
-            return list[index];
+            return ListOrEmpty[index];
         }
         set
         {
             if (!isOrdered) throw new InvalidOperationException("Cannot index into a set");
             ThrowIfFrozen();
-            list[index] = value;
+            ListOrEmpty[index] = value;
+            // The old element may not be anywhere else in the list now, so start the index again.
+            this.index = null;
         }
     }
 
@@ -151,11 +134,12 @@ public class UtilCollection
         ThrowIfFrozen();
         if (isOrdered)
         {
-            list.Add(item);
+            (list ??= new()).Add(item);
+            index?.Add(item);
         }
         else
         {
-            set.Add(item);
+            (set ??= new()).Add(item);
         }
     }
 
@@ -164,9 +148,9 @@ public class UtilCollection
         if (isValue) throw new InvalidOperationException("Cannot enumerate over a value");
 
         if (isOrdered)
-            return list.GetEnumerator();
+            return ListOrEmpty.GetEnumerator();
         else
-            return set.GetEnumerator();
+            return SetOrEmpty.GetEnumerator();
     }
 
     public void assertPair(int len)
@@ -216,22 +200,34 @@ public class UtilCollection
     {
         if (isOrdered)
         {
-            return list.Contains(collection);
+            return ListIndex().Contains(collection);
         }
         else
         {
-            return set.Contains(collection);
+            return SetOrEmpty.Contains(collection);
         }
+    }
+
+    private HashSet<UtilCollection> ListIndex()
+    {
+        HashSet<UtilCollection>? built = index;
+        if (built == null)
+        {
+            // Filled before it is shared, so another thread never sees it half built.
+            built = new HashSet<UtilCollection>(ListOrEmpty);
+            index = built;
+        }
+        return built;
     }
     public int Count()
     {
         if (isOrdered)
         {
-            return list.Count;
+            return ListOrEmpty.Count;
         }
         else
         {
-            return set.Count;
+            return SetOrEmpty.Count;
         }
     }
 
@@ -245,7 +241,7 @@ public class UtilCollection
         if (isOrdered != other.isOrdered) throw new InvalidOperationException("Can't take the intersection of a set and a list");
         if (!isOrdered)
         {
-            return new UtilCollection(set.Intersect(other.set).ToHashSet());
+            return FromOwnedSet(SetOrEmpty.Intersect(other.SetOrEmpty).ToHashSet());
         }
         else
         {
@@ -258,7 +254,7 @@ public class UtilCollection
         if (isOrdered != other.isOrdered) throw new InvalidOperationException("Can't take the union of a set and a list");
         if (!isOrdered)
         {
-            return new UtilCollection(set.Union(other.set).ToHashSet());
+            return FromOwnedSet(SetOrEmpty.Union(other.SetOrEmpty).ToHashSet());
         }
         else
         {
@@ -296,11 +292,11 @@ public class UtilCollection
 
         if (isOrdered)
         {
-            return list.SequenceEqual(other.list);
+            return ListOrEmpty.SequenceEqual(other.ListOrEmpty);
         }
         else
         {
-            return set.SetEquals(other.set);
+            return SetOrEmpty.SetEquals(other.SetOrEmpty);
         }
     }
 
@@ -355,7 +351,7 @@ public class UtilCollection
         {
             HashCode hash = new HashCode();
             hash.Add(isOrdered);
-            foreach (UtilCollection item in list)
+            foreach (UtilCollection item in ListOrEmpty)
             {
                 hash.Add(item);
             }
@@ -366,11 +362,11 @@ public class UtilCollection
         // an order-independent sum rather than hashing ToString(), which
         // follows insertion order.
         int sum = 0;
-        foreach (UtilCollection item in set)
+        foreach (UtilCollection item in SetOrEmpty)
         {
             sum = unchecked(sum + item.GetHashCode());
         }
-        return HashCode.Combine(isOrdered, set.Count, sum);
+        return HashCode.Combine(isOrdered, SetOrEmpty.Count, sum);
     }
 
     public List<UtilCollection> ToList()
@@ -378,13 +374,17 @@ public class UtilCollection
         if (isOrdered)
         {
             // A copy, so changes to it can't reach a collection that may already be frozen.
-            return new List<UtilCollection>(list);
+            return new List<UtilCollection>(ListOrEmpty);
         }
         else
         {
-            return set.ToList();
+            return SetOrEmpty.ToList();
         }
     }
+
+    private HashSet<UtilCollection> SetOrEmpty => set ?? NoSet;
+
+    private List<UtilCollection> ListOrEmpty => list ?? NoList;
 
     override public string ToString()
     {
@@ -393,24 +393,28 @@ public class UtilCollection
             return value!;
         }
 
-        string str = "";
-        if (isOrdered)
-            str += "(";
-        else
-            str += "{";
+        StringBuilder sb = new StringBuilder();
+        AppendTo(sb);
+        return sb.ToString();
+    }
 
-        foreach (var item in this)
+    // Builds the text in one buffer; adding strings with += copied it once per element.
+    private void AppendTo(StringBuilder sb)
+    {
+        if (isValue)
         {
-            //Console.WriteLine(item.ToString());
-            str += item.ToString() + ",";
+            sb.Append(value);
+            return;
         }
-        str = str.TrimEnd(',');
 
-        if (isOrdered)
-            str += ")";
-        else
-            str += "}";
-
-        return str;
+        sb.Append(isOrdered ? '(' : '{');
+        bool first = true;
+        foreach (UtilCollection item in ToList())
+        {
+            if (!first) sb.Append(',');
+            item.AppendTo(sb);
+            first = false;
+        }
+        sb.Append(isOrdered ? ')' : '}');
     }
 }
