@@ -148,9 +148,10 @@ class ConstraintDescriptor
                     {
                         throw Failure($"{Describe(map[term])} is not a set", map[term]);
                     }
-                    // Between two multisets, subset counts: {7,7} is not in {7} (#1).
-                    UtilCollection? whole = set.collection?.Invoke();
-                    if (map[term].IsMultiset() && whole != null && whole.IsMultiset())
+                    // Between two multisets, subset counts: {7,7} is not in {7} (#1). Anything else only needs
+                    // each element to be a member, so the other side isn't built.
+                    UtilCollection? whole = map[term].IsMultiset() ? set.multiset() : null;
+                    if (whole != null)
                     {
                         UtilCollection part = map[term];
                         foreach (UtilCollection item in part)
