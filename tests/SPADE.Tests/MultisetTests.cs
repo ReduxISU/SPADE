@@ -238,6 +238,50 @@ public class MultisetTests
         Parse("{(N,S) | S is multiset, S subset N}", "({7},{7,7})");
     }
 
+    // A union or intersection of different kinds (set, list, multiset) has no single collection to build, so these are
+    // checked one element at a time, for a set and for a multiset on the left (review on #17).
+    [Theory]
+    [InlineData("A is set, B is list, S is set, S subset A union B", "({1},(2),{1,2})", true)]
+    [InlineData("A is set, B is list, S is set, S subset A union B", "({1},(2),{1,3})", false)]
+    [InlineData("A is set, B is list, S is set, S subset A intersection B", "({1,2},(2,3),{2})", true)]
+    [InlineData("A is set, B is list, S is set, S subset A intersection B", "({1,2},(2,3),{1})", false)]
+    [InlineData("A is list, B is list, S is set, S subset A union B", "((1),(2),{1,2})", true)]
+    [InlineData("A is list, B is list, S is set, S subset A intersection B", "((1,2),(2),{1})", false)]
+    [InlineData("A is set, B is multiset, S is set, S subset A union B", "({1},{2,2},{1,2})", true)]
+    [InlineData("A is set, B is multiset, S is set, S subset A intersection B", "({1},{2,2},{2})", false)]
+    [InlineData("A is set, B is list, S is multiset, S subset A union B", "({1},(2),{1,1,2})", true)]
+    [InlineData("A is set, B is list, S is multiset, S subset A union B", "({1},(2),{1,1,3})", false)]
+    [InlineData("A is set, B is multiset, S is multiset, S subset A union B", "({1},{2},{1,2,2})", true)]
+    [InlineData("A is set, B is multiset, S is multiset, S subset A intersection B", "({1,2},{2},{1})", false)]
+    public void SubsetOfMixedKindsIsCheckedByMembership(string constraints, string instance, bool passes)
+    {
+        string grammar = $"{{(A,B,S) | {constraints}}}";
+        if (passes) Parse(grammar, instance);
+        else Assert.EndsWith("is not a member", Assert.Throws<SpadeParseException>(() => Parse(grammar, instance)).Message);
+    }
+
+    [Theory]
+    [InlineData("S subset A union B", "({1},{2},{1,2})", true)]
+    [InlineData("S subset A union B", "({1},{2},{1,3})", false)]
+    [InlineData("S subset A intersection B", "({1,2},{2,3},{2})", true)]
+    [InlineData("S subset A intersection B", "({1,2},{2,3},{1})", false)]
+    public void SubsetOfPlainSetsCombined(string constraint, string instance, bool passes)
+    {
+        string grammar = $"{{(A,B,S) | A is set, B is set, S is set, {constraint}}}";
+        if (passes) Parse(grammar, instance);
+        else Assert.Throws<SpadeParseException>(() => Parse(grammar, instance));
+    }
+
+    [Theory]
+    [InlineData("({7,7},{7,7,7},{7,7})", true)]
+    [InlineData("({7},{7,7},{7,7})", false)] // intersection takes the smaller count, 1
+    public void SubsetOfAnIntersectionUsesTheSmallerCount(string instance, bool passes)
+    {
+        const string grammar = "{(A,B,S) | A is multiset, B is multiset, S is multiset, S subset A intersection B}";
+        if (passes) Parse(grammar, instance);
+        else Assert.Throws<SpadeParseException>(() => Parse(grammar, instance));
+    }
+
     [Theory]
     [InlineData("(3,3)")]
     [InlineData("3")]
