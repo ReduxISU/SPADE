@@ -160,6 +160,8 @@ public class DefinitionDescriptionTests
     [InlineData("int", PartKind.Int)]
     [InlineData("number", PartKind.Number)]
     [InlineData("string", PartKind.String)]
+    [InlineData("formula", PartKind.Formula)]
+    [InlineData("cnf", PartKind.Cnf)]
     public void EveryCheckedTypeHasAKind(string type, PartKind kind)
     {
         Assert.Equal(kind, Describe($"{{X | X is {type}}}")["X"].Kind);

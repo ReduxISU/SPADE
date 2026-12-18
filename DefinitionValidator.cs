@@ -70,6 +70,9 @@ internal static class DefinitionValidator
                     throw Unchecked(definition, $"\"{text}\": {type} is a type, so write \"{subject} is {type}\"");
                 continue;
             }
+            // "formula" and "cnf" are plain words to the grammar, but after "is" they are types (#44).
+            if (obj.TERM() != null && constraint.DEFINITION().GetText() == "is" && FormulaParser.IsTypeWord(obj.TERM().GetText()))
+                continue;
             CheckObject(definition, obj, visible, text);
         }
     }
