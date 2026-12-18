@@ -18,7 +18,8 @@ namespace SPADE;
 /// <item>compound constraints (and, or, not and the rest): parsing has no way to check them;</item>
 /// <item>literal sets and lists such as <c>N subset {a,b}</c>;</item>
 /// <item>a constraint on a name its set's format doesn't declare, or a reference to a name no enclosing format declares;</item>
-/// <item>a type parsing doesn't check, such as <c>G is graph</c>, and a type used as a set, such as <c>N in set</c>.</item>
+/// <item>a type parsing doesn't check, such as <c>G is graph</c>, and a type used as a set, such as <c>N in set</c>;</item>
+/// <item>a shape SPADE can't check, such as <c>tensor 0 int</c> (see <see cref="ShapeDescriptor.Read"/>).</item>
 /// </list>
 /// </remarks>
 internal static class DefinitionValidator
@@ -97,6 +98,12 @@ internal static class DefinitionValidator
         else if (obj.BUILT_IN() != null)
         {
             throw Unchecked(definition, $"\"{text}\": {obj.BUILT_IN().GetText()} is a type, not a set to combine");
+        }
+        else if (obj.shaped() != null)
+        {
+            // "list int size m" and the like: read now, so a shape SPADE can't check, such as
+            // "tensor 0 int", is rejected with the definition rather than on the first parse.
+            ShapeDescriptor.Read(obj.shaped(), definition);
         }
         // int (BUILT_IN_SET) is a set every value can be tested against.
     }
