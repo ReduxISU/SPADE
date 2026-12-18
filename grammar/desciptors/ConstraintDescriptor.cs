@@ -1,4 +1,5 @@
 using SPADE;
+using SPADE.Grammar.Enums;
 
 namespace SPADE.Grammar.descriptor;
 
@@ -10,6 +11,19 @@ class ConstraintDescriptor
     String? built_in;
     // The constraint as written in the definition string, e.g. "E subset N unorderedcross N".
     String text;
+    // For "is list int", "is matrix int size m n" or "is tensor 3 number" (#30), and where the value read
+    // as a tensor goes.
+    ShapeDescriptor? shape;
+    Dictionary<string, Tensor>? tensors;
+
+    public ConstraintDescriptor(String _term, ShapeDescriptor _shape, Dictionary<string, Tensor> _tensors, String _text)
+    {
+        term = _term;
+        definition = "is";
+        shape = _shape;
+        tensors = _tensors;
+        text = _text;
+    }
 
     public ConstraintDescriptor(String _term, String _definition, SetDescriptor _set, String _text)
     {
@@ -27,57 +41,127 @@ class ConstraintDescriptor
         text = _text;
     }
 
-    // Values in error messages are shortened, so a huge instance doesn't make a huge message.
+    // Values in error messages and error properties are shortened, so a huge instance doesn't make
+    // a huge message or property.
     public static string Describe(UtilCollection collection)
     {
-        const int maxLength = 60;
-        string s = collection.ToString();
-        return s.Length <= maxLength ? s : s.Substring(0, maxLength) + "...";
+        return collection.ToShortString(SpadeParseException.MaxTextLength);
     }
+
+    // The types "X is ..." can check (int and number are their own token). The grammar also accepts
+    // other words here, such as graph; a definition using one is rejected when it is read (see
+    // DefinitionValidator), since nothing would check it.
+    internal static readonly string[] TypeNames = { "set", "multiset", "list", "int", "number", "string" };
 
     // "N is multiset" changes how N is read, so it runs before the other constraints (#1).
     public bool DeclaresMultiset => definition == "is" && built_in == "multiset";
 
-    private SpadeParseException Failure(string reason)
+    // The failure belongs to this constraint's name, so a caller can find the part without reading
+    // the message (#19). The element is shortened like the message, since a server may echo it.
+    private SpadeParseException Failure(string reason, UtilCollection element, (string Value, string Part)? missing = null)
     {
-        return new SpadeParseException($"Constraint {text} failed: {reason}");
+        return new SpadeParseException($"Constraint {text} failed: {reason}")
+        {
+            Part = term,
+            Element = Describe(element),
+            MissingValue = missing?.Value,
+            ExpectedIn = missing?.Part,
+        };
     }
 
 
-    public void check(Dictionary<string, UtilCollection> map)
+    // "K in N" and "K is N" (or any set expression): K must be one of the set's members.
+    private void CheckMember(Dictionary<string, UtilCollection> map)
+    {
+        UtilCollection item = map[term];
+        if (!IsMember(item))
+        {
+            throw Failure($"{Describe(item)} is not a member", item, set!.FindMissing(item));
+        }
+    }
+
+    private bool IsMember(UtilCollection item)
+    {
+        try
+        {
+            return set!.isMember(item);
+        }
+        catch (SpadeParseException e)
+        {
+            // A constraint inside a nested set failed, such as w is int in
+            // {(e,w) | ...}. The message stays, but the error belongs to this part
+            // and item. A missing piece is dropped if its part is a nested name.
+            bool nested = e.ExpectedIn == null || set!.declaredNames.Contains(e.ExpectedIn);
+            throw e.BelongingTo(term, Describe(item), nested ? null : e.MissingValue, nested ? null : e.ExpectedIn);
+        }
+    }
+
+    /// <summary>
+    /// Checks the constraint against the parts in map. Sizes named by a list, matrix or tensor are read from,
+    /// and given to, <paramref name="sizes"/>, shared by every constraint of one instance (#30).
+    /// </summary>
+    public void check(Dictionary<string, UtilCollection> map, SizeBindings sizes)
     {
         switch (definition)
         {
             case "is":
-                if (built_in != null)
+                if (shape != null)
+                {
+                    // Every shape is checked, but the first one gives the tensor, as it gives the description's
+                    // element type and rank (see DefinitionDescription.Classify).
+                    tensors!.TryAdd(term, shape.Check(term, map[term], sizes, (reason, element) => Failure(reason, element)));
+                }
+                else if (built_in != null)
                     switch (built_in)
                     {
                         case "set":
                             if (map[term].IsValue() || map[term].IsOrdered() || map[term].IsMultiset())
                             {
-                                throw Failure($"{Describe(map[term])} is not a set");
+                                throw Failure($"{Describe(map[term])} is not a set", map[term]);
                             }
                             break;
                         case "list":
                             if (map[term].IsUnordered())
                             {
-                                throw Failure($"{Describe(map[term])} is not a list");
+                                throw Failure($"{Describe(map[term])} is not a list", map[term]);
                             }
                             break;
                         case "multiset":
                             if (map[term].IsValue() || map[term].IsOrdered())
                             {
-                                throw Failure($"{Describe(map[term])} is not a multiset");
+                                throw Failure($"{Describe(map[term])} is not a multiset", map[term]);
                             }
                             map[term] = map[term].AsMultiset();
                             break;
                         case "int":
-                            if (!map[term].IsValue() || !int.TryParse(map[term].ToString(), out _))
+                            if (!map[term].IsValue() || !IntValue.TryParse(map[term].ToString(), out _))
                             {
-                                throw Failure($"{Describe(map[term])} is not an integer");
+                                throw Failure($"{Describe(map[term])} is not an integer", map[term]);
                             }
                             break;
+                        case "number":
+                            if (!map[term].IsValue() || !NumberValue.IsNumber(map[term].ToString()))
+                            {
+                                throw Failure($"{Describe(map[term])} is not a number", map[term]);
+                            }
+                            break;
+                        case "string":
+                            // Any single value is a string, a number-looking one like 5 included.
+                            if (!map[term].IsValue())
+                            {
+                                throw Failure($"{Describe(map[term])} is not a string", map[term]);
+                            }
+                            break;
+                        default:
+                            // DefinitionValidator rejects every other type when the definition is read.
+                            throw new InvalidOperationException($"Constraint {text} names a type SPADE doesn't check");
                     }
+                else
+                    CheckMember(map);
+                break;
+
+            case "in":
+                CheckMember(map);
                 break;
 
             case "subset":
@@ -85,7 +169,7 @@ class ConstraintDescriptor
                 {
                     if (map[term].IsValue())
                     {
-                        throw Failure($"{Describe(map[term])} is not a set");
+                        throw Failure($"{Describe(map[term])} is not a set", map[term]);
                     }
                     // Between two multisets, subset counts: {7,7} is not in {7} (#1). Anything else only needs
                     // each element to be a member, so the other side isn't built.
@@ -97,16 +181,16 @@ class ConstraintDescriptor
                         {
                             if (part.CountOf(item) > whole.CountOf(item))
                             {
-                                throw Failure($"{Describe(item)} occurs {part.CountOf(item)} times, more than the {whole.CountOf(item)} in {Describe(whole)}");
+                                throw Failure($"{Describe(item)} occurs {part.CountOf(item)} times, more than the {whole.CountOf(item)} in {Describe(whole)}", item);
                             }
                         }
                         break;
                     }
                     foreach (UtilCollection item in map[term])
                     {
-                        if (!set.isMember(item))
+                        if (!IsMember(item))
                         {
-                            throw Failure($"{Describe(item)} is not a member");
+                            throw Failure($"{Describe(item)} is not a member", item, set.FindMissing(item));
                         }
                     }
                 }

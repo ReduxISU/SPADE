@@ -317,7 +317,7 @@ public class UtilCollection
 
     public int parseInt()
     {
-        return int.Parse(ToString());
+        return SPADE.Grammar.Enums.IntValue.Parse(ToString());
     }
 
     public UtilCollection Intersect(UtilCollection other)
@@ -516,6 +516,11 @@ public class UtilCollection
 
     private List<UtilCollection> ListOrEmpty => list ?? NoList;
 
+    /// <summary>
+    /// A set or list as an instance string that reads back as the same collection. A value inside it
+    /// is quoted when it has to be, such as <c>{"a,b",c}</c>. A value on its own is its text, unquoted,
+    /// so <c>"hello, world"</c> read alone gives <c>hello, world</c>.
+    /// </summary>
     override public string ToString()
     {
         if (isValue)
@@ -524,25 +529,43 @@ public class UtilCollection
         }
 
         StringBuilder sb = new StringBuilder();
-        AppendTo(sb);
+        AppendTo(sb, int.MaxValue);
         return sb.ToString();
     }
 
-    // Builds the text in one buffer; adding strings with += copied it once per element.
-    private void AppendTo(StringBuilder sb)
+    /// <summary>
+    /// The text, cut to <paramref name="maxLength"/> characters and "..." when it is longer. Stops
+    /// building once past the limit, so a short description of a huge collection stays cheap.
+    /// </summary>
+    internal string ToShortString(int maxLength)
+    {
+        StringBuilder sb = new StringBuilder();
+        // A value on its own is its text, unquoted, as in ToString.
+        if (isValue) sb.Append(value, 0, Math.Min(value!.Length, maxLength + 1));
+        else AppendTo(sb, maxLength + 1);
+        return sb.Length <= maxLength ? sb.ToString() : sb.ToString(0, maxLength) + "...";
+    }
+
+    // Builds the text in one buffer; adding strings with += copied it once per element. Stops once
+    // the buffer holds limit characters.
+    private void AppendTo(StringBuilder sb, int limit)
     {
         if (isValue)
         {
-            sb.Append(value);
+            // Inside a collection, a value that couldn't be read back as written, such as
+            // "hello, world", is quoted (#22). Every other value is written as it is.
+            string text = InstanceScanner.NeedsQuotes(value!) ? InstanceScanner.Quote(value!) : value!;
+            sb.Append(text, 0, Math.Min(text.Length, Math.Max(0, limit - sb.Length)));
             return;
         }
 
         sb.Append(isOrdered ? '(' : '{');
         bool first = true;
-        foreach (UtilCollection item in ToList())
+        foreach (UtilCollection item in this)
         {
+            if (sb.Length >= limit) return;
             if (!first) sb.Append(',');
-            item.AppendTo(sb);
+            item.AppendTo(sb, limit);
             first = false;
         }
         sb.Append(isOrdered ? ')' : '}');
