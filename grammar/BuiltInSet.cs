@@ -22,17 +22,28 @@ static class NumberValue
     }
 }
 
-// What "int" accepts, shared by "x is int", "S subset int" and UtilCollection.parseInt. Read with the
-// invariant culture, like "number", so a machine's culture (its minus sign, say) never changes the answer.
+// What "int" accepts, shared by "x is int", "S subset int", int lists, matrices and tensors, UtilCollection.parseLong
+// and Tensor.GetLong: a whole number that fits in 64 bits (a long), so problems with large weights can say "is int".
+// Read with the invariant culture, like "number", so a machine's culture (its minus sign, say) never changes the answer.
 static class IntValue
 {
-    public static bool TryParse(string text, out int value)
+    public static bool TryParse(string text, out long value)
     {
-        return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+        return long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
     }
 
-    public static int Parse(string text)
+    public static long Parse(string text)
     {
-        return int.Parse(text, NumberStyles.Integer, CultureInfo.InvariantCulture);
+        return long.Parse(text, NumberStyles.Integer, CultureInfo.InvariantCulture);
+    }
+
+    // For parseInt and GetInt, which return an int: an int value, or an OverflowException that names the value and
+    // points to the long-returning method, instead of a silently wrapped number.
+    public static int ParseInt32(string text, string longMethod)
+    {
+        long value = Parse(text);
+        if (value < int.MinValue || value > int.MaxValue)
+            throw new OverflowException($"{text} is an int but too large for a 32-bit int; use {longMethod} to read it");
+        return (int)value;
     }
 }

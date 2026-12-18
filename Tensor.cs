@@ -93,8 +93,16 @@ public sealed class Tensor : IEquatable<Tensor>
     /// <summary>The element at an index, one number per dimension, each counting from 0, as written.</summary>
     public string this[params int[] index] => values[Offset(index)];
 
-    /// <summary>The element at an index as an int. Only for a tensor of int.</summary>
+    /// <summary>The element at an index as an int. Only for a tensor of int. Throws an OverflowException for an element
+    /// that needs more than 32 bits.</summary>
     public int GetInt(params int[] index)
+    {
+        if (ElementType != ScalarType.Int) throw new InvalidOperationException($"This tensor's elements are {Name(ElementType)}, not int");
+        return IntValue.ParseInt32(this[index], nameof(GetLong));
+    }
+
+    /// <summary>The element at an index as a long: any value "is int" accepts. Only for a tensor of int.</summary>
+    public long GetLong(params int[] index)
     {
         if (ElementType != ScalarType.Int) throw new InvalidOperationException($"This tensor's elements are {Name(ElementType)}, not int");
         return IntValue.Parse(this[index]);
