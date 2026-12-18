@@ -63,7 +63,7 @@ A definition can name the sizes with "size", one per dimension, outermost first.
 {G | G is matrix int size n n}
 ```
 
-The first is 0-1 Integer Programming: C has m rows and n columns, and d has one value per row of C. The second is a 9×9 Sudoku grid, and the third any square grid. A name takes the value of the first dimension it is read from, and every other dimension with that name must have the same value, in the same part or in another part of the instance. When a size has the name of a part of the format that holds a whole number, such as n in `{(n,G) | n is int, G is matrix int size n n}`, it takes that part's value. Sizes start fresh for each instance, and for each member of a nested set.
+The first is 0-1 Integer Programming: C has m rows and n columns, and d has one value per row of C. The second is a 9Ã—9 Sudoku grid, and the third any square grid. A name takes the value of the first dimension it is read from, and every other dimension with that name must have the same value, in the same part or in another part of the instance. When a size has the name of a part of the format that holds a whole number, such as n in `{(n,G) | n is int, G is matrix int size n n}`, it takes that part's value. Sizes start fresh for each instance, and for each member of a nested set.
 
 A part can have more than one shape, such as "C is tensor 2 string, C is matrix int". Every one is checked, and the first gives the tensor's element type and dimensions.
 
