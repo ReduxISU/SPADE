@@ -315,7 +315,14 @@ public class UtilCollection
         }
     }
 
+    /// <summary>The value as an int. Throws an OverflowException for an int that needs more than 32 bits.</summary>
     public int parseInt()
+    {
+        return SPADE.Grammar.Enums.IntValue.ParseInt32(ToString(), nameof(parseLong));
+    }
+
+    /// <summary>The value as a long: any value "is int" accepts.</summary>
+    public long parseLong()
     {
         return SPADE.Grammar.Enums.IntValue.Parse(ToString());
     }

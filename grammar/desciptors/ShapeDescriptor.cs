@@ -1,3 +1,4 @@
+using System.Globalization;
 using SPADE;
 using SPADE.Grammar.Enums;
 
@@ -234,7 +235,8 @@ class SizeBindings
         if (bound.TryGetValue(name, out (int Value, string From) entry)) return entry;
         if (!parts.Contains(name) || !map.TryGetValue(name, out UtilCollection? part)) return null;
 
-        if (!part.IsValue() || !IntValue.TryParse(part.ToString(), out int value) || value < 0)
+        // A size is a count of elements, so it must fit in an int even though "is int" allows 64 bits.
+        if (!part.IsValue() || !int.TryParse(part.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) || value < 0)
             throw fail($"size {name} of {term} is the part {name}, which is {ConstraintDescriptor.Describe(part)}, not a whole number", element);
         bound[name] = (value, name);
         return bound[name];

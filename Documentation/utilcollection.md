@@ -101,7 +101,10 @@ Returns true if the collection is a multiset.
 Returns true if every element occurs in the other collection at least as many times as it does in this one. For multisets this compares counts, so `{7,7}` is in `{7,7,1}` but not in `{7,1}`. Both collections must be sets or multisets.
 
 ### parseInt
-Attempts to parse and return itself as an integer.
+Returns the value as an `int`. Throws an `OverflowException` for a value that "is int" accepts but that needs more than 32 bits; use `parseLong` for those.
+
+### parseLong
+Returns the value as a `long`. Every value "is int" accepts, up to 64 bits, can be read this way.
 
 ## Assertion Methods
 UtilCollection also provides ways to assert that the instance is structured the way that it should be, that things are sets where they should be, and things are lists where they should be. Asserts will cause an error to be thrown if the conditions are not met.
