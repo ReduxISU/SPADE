@@ -156,6 +156,8 @@ public class DefinitionCheckTests
     [InlineData("{N | N subset list}", "\"N subset list\": list is a type, so write \"N is list\"")]
     [InlineData("{E | E subset set cross set}", "set is a type, not a set to combine")]
     [InlineData("{a,b}", "is a list of values, not a format followed by |")]
+    [InlineData("{C | C is tensor 0 int}", "a tensor's number of dimensions must be a whole number")]
+    [InlineData("{C | C subset list int}", "can only follow \"is\"")]
     public void UncheckableDefinitionsAreRejected(string definition, string reason)
     {
         FormatException fromParser = Assert.Throws<FormatException>(() => new StringParser(definition));

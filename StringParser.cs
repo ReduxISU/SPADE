@@ -19,6 +19,9 @@ public class StringParser
     [Obsolete("Use the ParsedInstance that parse() returns; this keeps only the last parse, so threads overwrite it.")]
     public Dictionary<string, UtilCollection> map = new();
 
+    // Each part read as a tensor in the last instance parsed, for GetTensor (#30).
+    private Dictionary<string, Tensor> tensors = new();
+
     private volatile bool hasParsed;
 
     // The definition string's parse tree, read and checked once when the parser is made. Parsing an
@@ -55,16 +58,36 @@ public class StringParser
     /// </summary>
     public ParsedInstance parse(string instance)
     {
-        codeGen gen = new codeGen();
+        codeGen gen = new codeGen(format);
         ParseTreeWalker.Default.Walk(gen, definitionTree);
         gen.Parse(new UtilCollection(instance));
 
-        ParsedInstance result = new ParsedInstance(gen.map);
+        ParsedInstance result = new ParsedInstance(gen.map, gen.tensors);
 #pragma warning disable CS0618 // map is kept for callers written before parse() returned a result.
         map = gen.map;
+        tensors = gen.tensors;
 #pragma warning restore CS0618
         hasParsed = true;
         return result;
+    }
+
+    /// <summary>
+    /// A part of the last instance parsed declared "is list int", "is matrix int" or "is tensor 3 number", read as a
+    /// tensor with a shape (#30). Throws KeyNotFoundException when the part isn't declared with an element type.
+    /// When several threads parse with this parser, use <see cref="ParsedInstance.GetTensor"/> on the result instead.
+    /// </summary>
+    public Tensor GetTensor(string key)
+    {
+        if (!hasParsed) throw new InvalidOperationException("Must parse an instance string first");
+        if (tensors.TryGetValue(key, out Tensor? tensor)) return tensor;
+        throw new KeyNotFoundException($"{key} is not declared as a list, matrix or tensor with an element type");
+    }
+
+    /// <summary>Looks up a part of the last instance parsed read as a tensor without throwing; false when there is none.</summary>
+    public bool TryGetTensor(string key, out Tensor? tensor)
+    {
+        if (!hasParsed) throw new InvalidOperationException("Must parse an instance string first");
+        return tensors.TryGetValue(key, out tensor);
     }
 
     /// <summary>
