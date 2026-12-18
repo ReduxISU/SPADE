@@ -14,6 +14,17 @@ class codeGen : IcollListener
 {
     public Dictionary<string, UtilCollection> map;
 
+    // Each top-level part declared "is list int", "is matrix ..." or "is tensor ...", read as a tensor (#30).
+    public Dictionary<string, Tensor> tensors;
+
+    // Where the definition being read puts its tensors: tensors for the top-level definition, and a dictionary of its
+    // own for each nested one, so a nested part never replaces a top-level part of the same name.
+    private Dictionary<string, Tensor> scopeTensors;
+    private readonly Stack<Dictionary<string, Tensor>> outerScopeTensors = new();
+
+    // The definition string, for naming it in errors.
+    private readonly string definition;
+
     public Stack<FormatDescriptor> formatStack;
     public SetDescriptor? setDescriptor;
 
@@ -22,9 +33,12 @@ class codeGen : IcollListener
     public Stack<ConstraintDescriptor> constraintDescriptorStack;
     public Stack<Stack<ConstraintDescriptor>> constraintDescriptorStackStack;
 
-    public codeGen() : base()
+    public codeGen(string definition = "") : base()
     {
+        this.definition = definition;
         map = new();
+        tensors = new();
+        scopeTensors = tensors;
         formatStack = new();
         setDescriptorStack = new();
         constraintDescriptorStack = new();
@@ -128,14 +142,19 @@ class codeGen : IcollListener
     /// <param name="context">The parse tree.</param>
     public void ExitConstraint([NotNull] collParser.ConstraintContext context)
     {
-        if (context.@object().BUILT_IN() != null)
+        if (context.@object().shaped() != null)
+        {
+            ShapeDescriptor shape = ShapeDescriptor.Read(context.@object().shaped(), definition);
+            constraintDescriptorStack.Push(new ConstraintDescriptor(context.TERM().ToString()!, shape, scopeTensors, SourceText(context)));
+        }
+        else if (context.@object().BUILT_IN() != null)
         {
             constraintDescriptorStack.Push(new ConstraintDescriptor(context.TERM().ToString()!, context.DEFINITION().ToString()!, context.@object().BUILT_IN().ToString()!, SourceText(context)));
         }
         else if (context.@object().BUILT_IN_SET() != null && context.DEFINITION().ToString() == "is")
         {
-            // "N is int" is a type check, like "N is set". The integer set descriptor
-            // pushed for it is only needed by other definitions, such as "S subset int".
+            // "N is int" and "N is number" are type checks, like "N is set". The set descriptor
+            // pushed for them is only needed by other definitions, such as "S subset int".
             setDescriptorStack.Pop();
             constraintDescriptorStack.Push(new ConstraintDescriptor(context.TERM().ToString()!, context.DEFINITION().ToString()!, context.@object().BUILT_IN_SET().ToString()!, SourceText(context)));
         }
@@ -164,7 +183,8 @@ class codeGen : IcollListener
 
         if (context.BUILT_IN_SET() != null)
         {
-            setDescriptorStack.Push(new SetDescriptor(map, BuiltInSet.integers));
+            BuiltInSet builtInSet = context.BUILT_IN_SET().GetText() == "number" ? BuiltInSet.numbers : BuiltInSet.integers;
+            setDescriptorStack.Push(new SetDescriptor(map, builtInSet));
         }
 
         if (context.TERM() != null)
@@ -200,8 +220,12 @@ class codeGen : IcollListener
     /// <param name="context">The parse tree.</param>
     public void EnterSet([NotNull] collParser.SetContext context)
     {
+        // The top-level definition is the first set entered; every later one is nested inside it.
+        bool topLevel = constraintDescriptorStackStack.Count == 0;
         constraintDescriptorStackStack.Push(constraintDescriptorStack);
         constraintDescriptorStack = new();
+        outerScopeTensors.Push(scopeTensors);
+        scopeTensors = topLevel ? tensors : new();
     }
     /// <summary>
     /// Exit a parse tree produced by <see cref="collParser.set"/>.
@@ -209,14 +233,16 @@ class codeGen : IcollListener
     /// <param name="context">The parse tree.</param>
     public void ExitSet([NotNull] collParser.SetContext context)
     {
+        // The top-level definition's own constraint stack sits alone on the stack of stacks; a nested one's sits above it.
+        bool nested = constraintDescriptorStackStack.Count > 1;
         setDescriptorStack.Push(
             // A stack lists its newest item first; reversed, the constraints run in the order they
             // are written, so the first one written that fails is the one reported.
-            new SetDescriptor(map, formatStack.Pop(), constraintDescriptorStack.Reverse().ToList())
+            new SetDescriptor(map, formatStack.Pop(), constraintDescriptorStack.Reverse().ToList(), nested)
         );
 
         constraintDescriptorStack = constraintDescriptorStackStack.Pop();
-
+        scopeTensors = outerScopeTensors.Pop();
     }
     /// <summary>
     /// Enter a parse tree produced by <see cref="collParser.list"/>.
@@ -230,6 +256,31 @@ class codeGen : IcollListener
     /// </summary>
     /// <param name="context">The parse tree.</param>
     public void ExitList([NotNull] collParser.ListContext context)
+    {
+    }
+
+    public void EnterShaped([NotNull] collParser.ShapedContext context)
+    {
+    }
+
+    // A shaped type pushes nothing; its constraint reads it (#30).
+    public void ExitShaped([NotNull] collParser.ShapedContext context)
+    {
+    }
+
+    public void EnterScalar([NotNull] collParser.ScalarContext context)
+    {
+    }
+
+    public void ExitScalar([NotNull] collParser.ScalarContext context)
+    {
+    }
+
+    public void EnterSizes([NotNull] collParser.SizesContext context)
+    {
+    }
+
+    public void ExitSizes([NotNull] collParser.SizesContext context)
     {
     }
 
