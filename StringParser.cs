@@ -28,6 +28,9 @@ public class StringParser
     // instance only reads it, so several threads can parse with one StringParser at once.
     private readonly IParseTree definitionTree;
 
+    // Where the definition's formula parts sit, so they can be written without quotes (see FormulaPositions).
+    private readonly IReadOnlySet<string> formulaPositions;
+
     private DefinitionDescription? definition;
 
     /// <summary>
@@ -46,7 +49,9 @@ public class StringParser
     /// </summary>
     public StringParser(string f)
     {
-        definitionTree = DefinitionValidator.Read(f);
+        collParser.StartContext tree = DefinitionValidator.Read(f);
+        definitionTree = tree;
+        formulaPositions = FormulaPositions.Find(tree);
         format = f;
         hasParsed = false;
     }
@@ -60,7 +65,7 @@ public class StringParser
     {
         codeGen gen = new codeGen(format);
         ParseTreeWalker.Default.Walk(gen, definitionTree);
-        gen.Parse(new UtilCollection(instance));
+        gen.Parse(InstanceScanner.Parse(instance, formulaPositions));
 
         ParsedInstance result = new ParsedInstance(gen.map, gen.tensors);
 #pragma warning disable CS0618 // map is kept for callers written before parse() returned a result.
