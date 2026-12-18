@@ -14,7 +14,7 @@ public class SpadeParseException : FormatException
     public const int MaxTextLength = 60;
 
     // Cuts instance text the same way messages do.
-    private static string? Shorten(string? text)
+    internal static string? Shorten(string? text)
     {
         return text == null || text.Length <= MaxTextLength ? text : text.Substring(0, MaxTextLength) + "...";
     }
@@ -22,13 +22,19 @@ public class SpadeParseException : FormatException
     private readonly string? element;
     private readonly string? missingValue;
 
-    /// <summary>Character position in the instance string, counting from 1, when the error has one.</summary>
+    /// <summary>
+    /// Character position in the instance string, counting from 1, when the error has one.
+    /// For an error from <see cref="Formula.Parse(string)"/> or <see cref="Formula.ParseCnf(string)"/>, the position in the formula's text.
+    /// </summary>
     public int? Position { get; }
 
     /// <summary>What the parser expected at <see cref="Position"/>, when the error has one.</summary>
     public string? Expected { get; }
 
-    /// <summary>What the parser found instead, when the error has one.</summary>
+    /// <summary>
+    /// What the parser found instead, when the error has one. Cut to <see cref="MaxTextLength"/> characters
+    /// and "..." when longer, such as a very long variable name in a formula.
+    /// </summary>
     public string? Found { get; }
 
     /// <summary>
@@ -68,6 +74,22 @@ public class SpadeParseException : FormatException
     /// <summary>An error with no single position, such as a failed constraint.</summary>
     public SpadeParseException(string message)
         : base(message)
+    {
+    }
+
+    // An error at a position with its own wording, such as a formula error (#44), whose position
+    // counts in the formula's text.
+    internal SpadeParseException(string message, int position, string? expected = null, string? found = null)
+        : base(message)
+    {
+        Position = position;
+        Expected = expected;
+        Found = Shorten(found);
+    }
+
+    // An error caused by another, such as a failed "is formula" check caused by the formula's syntax error.
+    internal SpadeParseException(string message, Exception? inner)
+        : base(message, inner)
     {
     }
 
