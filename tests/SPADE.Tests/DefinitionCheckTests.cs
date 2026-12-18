@@ -150,7 +150,7 @@ public class DefinitionCheckTests
     [InlineData("{(N,K) | N is set, K in M}", "\"K in M\" refers to M, which isn't a name in the format")]
     [InlineData("{(N,E) | N is set, E subset {(u,v) | N is set}}", "\"N is set\" constrains N, which the format (u,v) doesn't declare")]
     [InlineData("{(N,E) | N is set, E subset {(u,v) | u in X}}", "\"u in X\" refers to X")]
-    [InlineData("{G | G is graph}", "\"G is graph\": graph is not a type SPADE checks; it checks set, multiset, list, int, number, string")]
+    [InlineData("{G | G is graph}", "\"G is graph\": graph is not a type SPADE checks; it checks set, multiset, list, int, number, string, formula, cnf")]
     [InlineData("{G | G is weightedGraph}", "weightedGraph is not a type SPADE checks")]
     [InlineData("{N | N in set}", "\"N in set\": set is a type, so write \"N is set\"")]
     [InlineData("{N | N subset list}", "\"N subset list\": list is a type, so write \"N is list\"")]
