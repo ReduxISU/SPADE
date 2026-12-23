@@ -100,8 +100,8 @@ public class FormulaPartTests
         Assert.Equal("phi", e.Part);
         Assert.Equal("{a,b}", e.Element);
 
-        // An unquoted formula in parentheses reads as a list.
-        e = Fails(General, "((a | b), {a,b})");
+        // A set at a formula's position is still read as a set, inside a list too.
+        e = Fails(General, "({{a,b}}, {a,b})");
         Assert.Contains("is not a formula", e.Message);
 
         Assert.Throws<SpadeParseException>(() => Formula.Parse(new UtilCollection("{a,b}")));

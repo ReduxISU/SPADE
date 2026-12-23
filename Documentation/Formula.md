@@ -87,7 +87,16 @@ Formula phi = Formula.Parse(p["phi"]);
 
 `is formula` and `is cnf` check that the part is a single value and that it reads as a formula (or as CNF). Read the value with `Formula.Parse(part)`; for a part that passed `is cnf`, `Formula.Parse` and `Formula.ParseCnf` give the same formula.
 
-In an instance, a formula containing parentheses or commas must be in double quotes, as any value with them must be ([quoted values](InstanceString.md#quoted-values)): `"(x1 | !x2) & x3"`. A formula without them, like `a & !b | c`, can be written as it is. Unquoted, `(x1 | x2)` reads as a list, and the check fails with a reminder to quote it.
+A formula part can be written without quotes when the format reaches it through lists only: the whole instance in `{phi | phi is cnf}`, or an element of a list, as in `{(phi,X) | phi is cnf, X is set}` or `{((phi,K),X) | ...}`. There the formula is the text up to the next `,` or closing bracket outside its own parentheses, so these read as you'd type them:
+
+```c#
+new StringParser("{phi | phi is cnf}").parse("(x1 | x2 | x3) & (!x1 | !x2 | !x3)");
+new StringParser("{(phi,X) | phi is cnf, X is set}").parse("((x1 | !x2) & x3, {x1,x2,x3})");
+```
+
+The text is kept as written, apart from whitespace at either end, so a formula wrapped in parentheses of its own, like `((a | b) & c)`, keeps them: `is formula` accepts it, and `is cnf` doesn't (see [CNF](#cnf)). A missing `)` is reported where the formula ends (`expected ) to close the formula's (`). Quotes still work there: `"(x1 | !x2) & x3"`.
+
+Elsewhere, a formula containing parentheses or commas must be in double quotes, as any value with them must be ([quoted values](InstanceString.md#quoted-values)): inside a set, such as `S subset {(phi,w) | phi is formula, w is int}`, since a set's elements have no order to say which one is the formula. A formula without them, like `a & !b | c`, can be written as it is anywhere. A set written where a formula goes, such as `{a,b}`, is read as a set, and the check says it is not a formula.
 
 A definition string can't yet say that every variable of the formula belongs to another part, such as X above. Check that with `Variables`.
 
