@@ -27,15 +27,34 @@ public class ConstraintGapTests
         Assert.Contains("combines constraints with", e.Message);
     }
 
-    // A set or list literal on the right of subset threw InvalidOperationException (Stack empty);
-    // literals aren't implemented, so the constructor rejects them.
     [Theory]
-    [InlineData("{N | N subset {a,b}}")]
-    [InlineData("{N | N subset (a,b)}")]
-    public void LiteralObjectsAreRejectedWhenRead(string grammar)
+    [InlineData("{a,b}")]
+    [InlineData("(a,b)")]
+    public void SubsetChecksEachElementAgainstALiteral(string literal)
     {
-        FormatException e = Assert.Throws<FormatException>(() => new StringParser(grammar));
-        Assert.Contains("literal", e.Message);
+        StringParser parser = new StringParser("{N | N subset " + literal + "}");
+        Assert.Equal(PartKind.Subset, parser.Definition["N"].Kind);
+        Assert.Equal(literal, parser.Definition["N"].Of);
+        Assert.Equal("{a}", parser.parse("{a}")["N"].ToString());
+
+        SpadeParseException e = Assert.Throws<SpadeParseException>(() => parser.parse("{a,c}"));
+        Assert.Equal("N", e.Part);
+        Assert.Equal("c", e.Element);
+        Assert.Null(e.ExpectedIn);
+        Assert.Null(e.MissingValue);
+    }
+
+    [Theory]
+    [InlineData("{x | x in {a,b}}", "b", "c")]
+    [InlineData("{x | x is (a,b)}", "a", "c")]
+    [InlineData("{x | x in {a,b} cross (1,2)}", "(b,2)", "(b,3)")]
+    [InlineData("{x | x subset {y | y in {a,b}}}", "{a,b}", "{c}")]
+    [InlineData("{(a,x) | a is set, x in a union {a}}", "({b},a)", "({b},c)")]
+    public void LiteralsWorkInSetExpressions(string grammar, string valid, string invalid)
+    {
+        StringParser parser = Parse(grammar, valid);
+        SpadeParseException e = Assert.Throws<SpadeParseException>(() => parser.parse(invalid));
+        Assert.Equal("x", e.Part);
     }
 
     [Fact]

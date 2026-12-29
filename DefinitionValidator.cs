@@ -16,7 +16,6 @@ namespace SPADE;
 /// Rejected, with a FormatException naming the definition and the construct:
 /// <list type="bullet">
 /// <item>compound constraints (and, or, not and the rest): parsing has no way to check them;</item>
-/// <item>literal sets and lists such as <c>N subset {a,b}</c>;</item>
 /// <item>a constraint on a name its set's format doesn't declare, or a reference to a name no enclosing format declares;</item>
 /// <item>a type parsing doesn't check, such as <c>G is graph</c>, and a type used as a set, such as <c>N in set</c>;</item>
 /// <item>a shape SPADE can't check, such as <c>tensor 0 int</c> (see <see cref="ShapeDescriptor.Read"/>).</item>
@@ -39,8 +38,8 @@ internal static class DefinitionValidator
     private static void CheckSet(string definition, collParser.SetContext set, HashSet<string> enclosing)
     {
         collParser.FormatContext? format = set.format();
-        if (format == null)
-            throw Unchecked(definition, $"{SourceText(set)} is a literal set; name the set in the format instead");
+        // A literal inside a constraint has only values. Read rejects a literal at the top level.
+        if (format == null) return;
 
         HashSet<string> own = new();
         Names(format, own);
@@ -88,10 +87,6 @@ internal static class DefinitionValidator
         {
             CheckSet(definition, obj.set(), visible);
         }
-        else if (obj.list() != null)
-        {
-            throw Unchecked(definition, $"\"{text}\" uses the literal list {SourceText(obj.list())}; name it in the format instead");
-        }
         else if (obj.TERM() != null)
         {
             string name = obj.TERM().GetText();
@@ -108,7 +103,7 @@ internal static class DefinitionValidator
             // "tensor 0 int", is rejected with the definition rather than on the first parse.
             ShapeDescriptor.Read(obj.shaped(), definition);
         }
-        // int (BUILT_IN_SET) is a set every value can be tested against.
+        // A literal list and the built-in sets int and number have no names to check.
     }
 
     private static void Names(collParser.FormatContext format, HashSet<string> names)

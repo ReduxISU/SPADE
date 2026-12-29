@@ -144,8 +144,6 @@ public class DefinitionCheckTests
     [InlineData("{(A,B) | A is set or B is set}", "\"A is set or B is set\" combines constraints with or")]
     [InlineData("{(A,B) | A is set and B is set}", "\"A is set and B is set\" combines constraints with and")]
     [InlineData("{A | not A is int}", "\"not A is int\" combines constraints with not")]
-    [InlineData("{N | N subset {a,b}}", "{a,b} is a literal set")]
-    [InlineData("{N | N subset (a,b)}", "\"N subset (a,b)\" uses the literal list (a,b)")]
     [InlineData("{N | X is set}", "\"X is set\" constrains X, which the format N doesn't declare")]
     [InlineData("{(N,K) | N is set, K in M}", "\"K in M\" refers to M, which isn't a name in the format")]
     [InlineData("{(N,E) | N is set, E subset {(u,v) | N is set}}", "\"N is set\" constrains N, which the format (u,v) doesn't declare")]
