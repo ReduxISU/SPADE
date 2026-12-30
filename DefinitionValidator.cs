@@ -17,6 +17,7 @@ namespace SPADE;
 /// <list type="bullet">
 /// <item>compound constraints (and, or, not and the rest): parsing has no way to check them;</item>
 /// <item>a constraint on a name its set's format doesn't declare, or a reference to a name no enclosing format declares;</item>
+/// <item>a format that names two parts the same, since only one value could be kept, or that puts names in curly braces, since a set has no order to match them to;</item>
 /// <item>a type parsing doesn't check, such as <c>G is graph</c>, and a type used as a set, such as <c>N in set</c>;</item>
 /// <item>a shape SPADE can't check, such as <c>tensor 0 int</c> (see <see cref="ShapeDescriptor.Read"/>).</item>
 /// </list>
@@ -42,7 +43,7 @@ internal static class DefinitionValidator
         if (format == null) return;
 
         HashSet<string> own = new();
-        Names(format, own);
+        Names(definition, format, own);
         HashSet<string> visible = new(enclosing);
         visible.UnionWith(own);
 
@@ -106,15 +107,19 @@ internal static class DefinitionValidator
         // A literal list and the built-in sets int and number have no names to check.
     }
 
-    private static void Names(collParser.FormatContext format, HashSet<string> names)
+    private static void Names(string definition, collParser.FormatContext format, HashSet<string> names)
     {
         if (format.TERM() != null)
         {
-            names.Add(format.TERM().GetText());
+            string name = format.TERM().GetText();
+            if (!names.Add(name))
+                throw Unchecked(definition, $"a format names {name} twice; give each part its own name");
             return;
         }
+        if (format.Start.Text == "{")
+            throw Unchecked(definition, $"the format {SourceText(format)} names the elements of a set, which have no order; write a list such as (a,b), or name the whole set and constrain it");
         foreach (collParser.FormatContext child in format.format())
-            Names(child, names);
+            Names(definition, child, names);
     }
 
     private static FormatException Unchecked(string definition, string reason)

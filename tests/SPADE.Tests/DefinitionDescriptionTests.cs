@@ -168,15 +168,6 @@ public class DefinitionDescriptionTests
     }
 
     [Fact]
-    public void BraceOutlineKeepsBraces()
-    {
-        DefinitionDescription d = Describe("{{A,B} | A is set, B is set}");
-
-        Assert.Equal("{A,B}", d.Outline);
-        Assert.Equal(new[] { 1 }, d["B"].Path);
-    }
-
-    [Fact]
     public void UnknownNameThrowsKeyNotFound()
     {
         DefinitionDescription d = Describe("{N | N is set}");

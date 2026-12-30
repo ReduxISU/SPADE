@@ -84,6 +84,61 @@ public class DefinitionCheckTests
         Fails("{K | K in int}", "{7}");
     }
 
+    // A nested set reports a non-member by throwing; that must not stop the other side from being tried.
+    [Theory]
+    [InlineData("({a,b},{(a,b)})")]
+    [InlineData("({a,b},{(a,5)})")]
+    [InlineData("({a,b},{(a,b),(b,7)})")]
+    [InlineData("({a,b},{})")]
+    public void AUnionOfNestedSetsTriesBothSides(string instance)
+    {
+        const string pairs = "{(u,v) | u is N, v is N}", weights = "{(u,w) | u is N, w is int}";
+        Parse("{(N,E) | N is set, E subset " + pairs + " union " + weights + "}", instance);
+        Parse("{(N,E) | N is set, E subset " + weights + " union " + pairs + "}", instance);
+    }
+
+    [Fact]
+    public void AMemberOfNeitherSideOfAUnionFailsWithTheFirstSidesError()
+    {
+        const string definition = "{(N,E) | N is set, E subset {(u,v) | u is N, v is N} union {(u,w) | u is N, w is int}}";
+        SpadeParseException e = Assert.Throws<SpadeParseException>(() => Parse(definition, "({a,b},{(a,c)})"));
+        Assert.Equal("Constraint v is N failed: c is not a member", e.Message);
+        Assert.Equal("E", e.Part);
+        Assert.Equal("(a,c)", e.Element);
+    }
+
+    [Theory]
+    [InlineData("{(1,2),x}")]
+    [InlineData("{x,(1,2)}")]
+    public void AnUnorderedCrossWithANestedSetTriesBothWaysRound(string pair)
+    {
+        const string definition = "{(N,p) | N is set, p is {(a,b) | a is int, b is int} unorderedcross N}";
+        Parse(definition, "({x,y}," + pair + ")");
+        Fails(definition, "({y}," + pair + ")");
+    }
+
+    // --- A nested set's names are its own (#26) ---
+
+    [Theory]
+    [InlineData("{(N,E,K) | N is set, E subset {(N,w) | N is int, w is int}, K in N}")]
+    [InlineData("{(N,E,K) | K in N, N is set, E subset {(N,w) | N is int, w is int}}")]
+    public void ANestedNameDoesNotReplaceTheOuterPart(string definition)
+    {
+        ParsedInstance result = Parse(definition, "({7,8},{(1,2),(3,4)},7)");
+        Assert.Equal(new UtilCollection("{7,8}"), result["N"]);
+        Assert.Equal("Constraint K in N failed: 3 is not a member", Fails(definition, "({7,8},{(1,2),(3,4)},3)"));
+        // The nested N is still checked.
+        Assert.Equal("Constraint N is int failed: x is not an integer", Fails(definition, "({7,8},{(x,2)},7)"));
+    }
+
+    [Fact]
+    public void NestedNamesAreNotInTheResult()
+    {
+        const string definition = "{(N,E) | N is set, E subset {(e,w) | e is N unorderedcross N, w is int}}";
+        ParsedInstance result = Parse(definition, "({1,2},{({1,2},4)})");
+        Assert.Equal(new[] { "E", "N" }, result.Parts.Keys.OrderBy(k => k));
+    }
+
     // --- Definitions Redux uses ---
 
     [Fact]
@@ -153,6 +208,12 @@ public class DefinitionCheckTests
     [InlineData("{N | N in set}", "\"N in set\": set is a type, so write \"N is set\"")]
     [InlineData("{N | N subset list}", "\"N subset list\": list is a type, so write \"N is list\"")]
     [InlineData("{E | E subset set cross set}", "set is a type, not a set to combine")]
+    [InlineData("{(a,a) | a is int}", "a format names a twice; give each part its own name")]
+    [InlineData("{((N,E),N) | N is set}", "a format names N twice")]
+    [InlineData("{(N,E) | N is set, E subset {(u,u) | u is N}}", "a format names u twice")]
+    [InlineData("{{a,b} | a is int, b is int}", "the format {a,b} names the elements of a set, which have no order")]
+    [InlineData("{({a,b},K) | K is int}", "the format {a,b} names the elements of a set")]
+    [InlineData("{E | E subset {{u,v} | u is int, v is int}}", "the format {u,v} names the elements of a set")]
     [InlineData("{a,b}", "is a list of values, not a format followed by |")]
     [InlineData("{C | C is tensor 0 int}", "a tensor's number of dimensions must be a whole number")]
     [InlineData("{C | C subset list int}", "can only follow \"is\"")]

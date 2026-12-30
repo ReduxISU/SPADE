@@ -1,6 +1,7 @@
 
 
 using System.Reflection.Metadata.Ecma335;
+using System.Runtime.ExceptionServices;
 using System.Threading.Tasks;
 
 using SPADE;
@@ -214,8 +215,9 @@ class SetDescriptor
             }
             if (items.Count == 2)
             {
-                return (isMember(items[0]) && other.isMember(items[1]))
-                    || (isMember(items[1]) && other.isMember(items[0]));
+                return Either(
+                    () => isMember(items[0]) && other.isMember(items[1]),
+                    () => isMember(items[1]) && other.isMember(items[0]));
             }
             return false;
         };
@@ -250,10 +252,37 @@ class SetDescriptor
         return new SetDescriptor(this, other, _isMember, _genSet, _missing);
     }
 
+    // Whether either test passes. A nested set reports a value that isn't a member by throwing, so the first test's
+    // error must not stop the second from being tried; when neither passes, the first error is the one reported.
+    private static bool Either(Func<bool> first, Func<bool> second)
+    {
+        SpadeParseException? error = null;
+        try
+        {
+            if (first()) return true;
+        }
+        catch (SpadeParseException e)
+        {
+            error = e;
+        }
+
+        try
+        {
+            if (second()) return true;
+        }
+        catch (SpadeParseException e)
+        {
+            error ??= e;
+        }
+
+        if (error != null) ExceptionDispatchInfo.Throw(error);
+        return false;
+    }
+
     public SetDescriptor Union(SetDescriptor other)
     {
 
-        Func<UtilCollection, bool> _isMember = (a) => isMember(a) || other.isMember(a);
+        Func<UtilCollection, bool> _isMember = (a) => Either(() => isMember(a), () => other.isMember(a));
         Func<UtilCollection> _genSet = () => genSet().Union(other.genSet());
         // Missing from both sides; the left one is named.
         Func<UtilCollection, (string Value, string Part)?> _missing = (a) => missing(a) ?? other.missing(a);

@@ -8,7 +8,7 @@ This is a description of the Set Cover problem as a pair, where the first elemen
 The definition string is made out of the following parts:
 
 ## Format String
-In the definition string, first there is a *format string*, which is the part to the left of the "|". The format string represents the high-level structure of a problem, and gives names to the different parts of it. This uses the same convention as the problem instance strings do, with sets being represented by curly braces and lists with parentheses. Then, each element inside the collection is given a name, which is used in the later parts of the definition string. In the set cover example, **(U,S)** means that set cover is a list of size 2 (i.e., an ordered pair) where the first element is called **U** and the second is called **S**, where **U** and **S** each contain the specific elements of a particular problem instance.
+In the definition string, first there is a *format string*, which is the part to the left of the "|". The format string represents the high-level structure of a problem, and gives names to the different parts of it. A list is written with parentheses, as in problem instance strings. Then, each element inside the list is given its own name, which is used in the later parts of the definition string. In the set cover example, **(U,S)** means that set cover is a list of size 2 (i.e., an ordered pair) where the first element is called **U** and the second is called **S**, where **U** and **S** each contain the specific elements of a particular problem instance.
 
 ## Constraint
 After the symbol "|" is a list of assertions or *constraints* which must be true of the instance, separated by commas that are assumed to be true for a valid problem instance. The language used for defining constraints in SPADE is modeled after the language of set theory. Each constraint says that some named element is either a basic object or related to the other objects in some way. A constraint is a terminal (one of the named collections from the format string) followed by a definition and then an object. 
@@ -30,6 +30,7 @@ Constraints are checked in the order they are written (an "is multiset" first), 
 Every constraint in a definition string is checked when an instance is parsed. A definition string using something SPADE can't check is rejected with a `FormatException` when the `StringParser` is created, rather than accepted and silently ignored:
 - compound constraints such as "A is set or B is set" or "not A is int" (write simple constraints separated by commas; they must all hold);
 - a constraint on a name its set's format doesn't declare, such as "X is set" in "{N | X is set}", or a reference to a name no enclosing format declares;
+- a format that uses a name twice, such as "(a,a)", or that names the elements of a set, such as "{a,b}", since a set has no order to match the names to;
 - a type SPADE doesn't check, such as "G is graph", or a type used as a set, such as "N in set" (write "N is set").
 
 ### Objects
@@ -71,11 +72,11 @@ A part can have more than one shape, such as "C is tensor 2 string, C is matrix 
 A failed check throws `SpadeParseException` with `Part` set to the part and `Element` to the row or element that failed, and a message naming its position, counting from 1:
 
 - `Constraint C is matrix int failed: row 3 of C has 2 values, expected 3`
-- `Constraint C is matrix int size m n failed: C has 3 rows but m is 4 (from d)`
+- `Constraint d is list int size m failed: d has 4 values but m is 3 (from C)`
 - `Constraint C is matrix int failed: element (2,1) of C is not an int`
 - `Constraint T is tensor 3 int failed: row (2,2) of T has 1 value, expected 2`
 
-Constraints are checked from the last one written to the first, so in the 0-1 Integer Programming definition d gives m its value, and a C with the wrong number of rows is the one blamed.
+Constraints are checked in the order they are written, so in the 0-1 Integer Programming definition C gives m its value, and a d with the wrong number of values is the one blamed.
 
 Some definitions can't be checked, so they are rejected when the definition string is read, with a `FormatException`: an element type after anything but "list", "matrix" or "tensor n" (`set int`), an element type other than `int`, `number` or `string`, a tensor with no dimensions (`tensor 0 int`), the wrong number of sizes (`matrix int size m`), a size that is neither a name nor a whole number (`size 2.5 3`), and a shape after anything but "is" (`C subset matrix int`, or `matrix int union C`).
 
