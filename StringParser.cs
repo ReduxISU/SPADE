@@ -44,8 +44,8 @@ public class StringParser
     /// Makes a parser for instances of a definition string such as "{(N,E) | N is set, E subset N unorderedcross N}".
     /// Throws FormatException naming the definition string, and the position of the first error, when it can't be read;
     /// a malformed definition is rejected rather than guessed at. Also throws FormatException when the definition uses
-    /// a constraint parsing can't check, such as "A is set or B is set", "N subset {a,b}", a constraint on a name the
-    /// format doesn't declare, or a type such as "G is graph".
+    /// a constraint parsing can't check, such as "A is set or B is set", a constraint on a name the format
+    /// doesn't declare, or a type such as "G is graph".
     /// </summary>
     public StringParser(string f)
     {

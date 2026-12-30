@@ -29,7 +29,6 @@ Constraints are checked in the order they are written (an "is multiset" first), 
 #### What a definition string can't say
 Every constraint in a definition string is checked when an instance is parsed. A definition string using something SPADE can't check is rejected with a `FormatException` when the `StringParser` is created, rather than accepted and silently ignored:
 - compound constraints such as "A is set or B is set" or "not A is int" (write simple constraints separated by commas; they must all hold);
-- literal sets or lists such as "N subset {a,b}" (see [Literal](#literal));
 - a constraint on a name its set's format doesn't declare, such as "X is set" in "{N | X is set}", or a reference to a name no enclosing format declares;
 - a type SPADE doesn't check, such as "G is graph", or a type used as a set, such as "N in set" (write "N is set").
 
@@ -85,5 +84,7 @@ Since `matrix`, `tensor` and `size` are keywords, they can't be used as names in
 After parsing, `GetTensor(name)` on the `ParsedInstance` that `parse` returns gives the part as a `Tensor` (`TryGetTensor` and `Tensors` too; `StringParser.GetTensor` gives the last parse's, for older code), with its `ElementType`, `Shape` (for example `[2, 3]` for 2 rows of 3), `Rank`, `Count`, and its elements by index, counting from 0: `t[1, 2]`, `t.GetInt(1, 2)`, `t.GetLong(1, 2)` or `t.GetNumber(1, 2)`. `result["C"]` still returns the nested lists. The parts' element types, ranks and sizes are also in the [definition description](example.md#describing-a-definition-string).
 
 #### Literal
-It will also be possible to specify an object as a literal, using the same format as instance strings, although this is not implemented yet. Until then, a definition string with a literal set or list is rejected.
+A literal set `{a,b}` or list `(a,b)` gives the allowed values directly. For example, `{N | N subset {a,b}}` accepts `{a}` and rejects `{c}`. Literals also work with `in`, `is` and binary operations, as in `{p | p in {a,b} cross (1,2)}`.
+
+Each entry is a value, even if it has the same name as a part. A literal contains one or more comma-separated terms made of ASCII letters, digits or dots. Reserved words such as `int` and `set` can't be entries. A definition still needs a format and a `|`, so `{a,b}` alone is invalid.
 

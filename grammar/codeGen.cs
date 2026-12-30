@@ -227,6 +227,9 @@ class codeGen : IcollListener
     /// <param name="context">The parse tree.</param>
     public void EnterSet([NotNull] collParser.SetContext context)
     {
+        // A literal such as {a,b} has no format or constraints and opens no scope.
+        if (context.format() == null) return;
+
         // The top-level definition is the first set entered; every later one is nested inside it.
         bool topLevel = constraintDescriptorStackStack.Count == 0;
         constraintDescriptorStackStack.Push(constraintDescriptorStack);
@@ -240,6 +243,12 @@ class codeGen : IcollListener
     /// <param name="context">The parse tree.</param>
     public void ExitSet([NotNull] collParser.SetContext context)
     {
+        if (context.format() == null)
+        {
+            setDescriptorStack.Push(new SetDescriptor(map, UtilCollection.FromSetItems(LiteralValues(context.TERM()))));
+            return;
+        }
+
         // The top-level definition's own constraint stack sits alone on the stack of stacks; a nested one's sits above it.
         bool nested = constraintDescriptorStackStack.Count > 1;
         setDescriptorStack.Push(
@@ -264,6 +273,12 @@ class codeGen : IcollListener
     /// <param name="context">The parse tree.</param>
     public void ExitList([NotNull] collParser.ListContext context)
     {
+        setDescriptorStack.Push(new SetDescriptor(map, UtilCollection.FromListItems(LiteralValues(context.TERM()))));
+    }
+
+    private static List<UtilCollection> LiteralValues(ITerminalNode[] terms)
+    {
+        return terms.Select(term => UtilCollection.FromValue(term.GetText())).ToList();
     }
 
     public void EnterShaped([NotNull] collParser.ShapedContext context)
