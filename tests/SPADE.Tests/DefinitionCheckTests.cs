@@ -141,10 +141,9 @@ public class DefinitionCheckTests
     // --- What parsing can't check is rejected when the definition is read ---
 
     [Theory]
-    [InlineData("{(A,B) | A is set or B is set}", "\"A is set or B is set\" combines constraints with or")]
-    [InlineData("{(A,B) | A is set and B is set}", "\"A is set and B is set\" combines constraints with and")]
-    [InlineData("{A | not A is int}", "\"not A is int\" combines constraints with not")]
     [InlineData("{N | X is set}", "\"X is set\" constrains X, which the format N doesn't declare")]
+    [InlineData("{N | not X is set}", "\"X is set\" constrains X, which the format N doesn't declare")]
+    [InlineData("{(A,B) | A is set or B is graph}", "graph is not a type SPADE checks")]
     [InlineData("{(N,K) | N is set, K in M}", "\"K in M\" refers to M, which isn't a name in the format")]
     [InlineData("{(N,E) | N is set, E subset {(u,v) | N is set}}", "\"N is set\" constrains N, which the format (u,v) doesn't declare")]
     [InlineData("{(N,E) | N is set, E subset {(u,v) | u in X}}", "\"u in X\" refers to X")]

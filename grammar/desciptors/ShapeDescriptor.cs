@@ -246,4 +246,16 @@ class SizeBindings
     {
         bound[name] = (value, from);
     }
+
+    public Dictionary<string, (int Value, string From)> Snapshot()
+    {
+        return new Dictionary<string, (int Value, string From)>(bound);
+    }
+
+    public void Restore(Dictionary<string, (int Value, string From)> snapshot)
+    {
+        bound.Clear();
+        foreach (var (key, value) in snapshot)
+            bound[key] = value;
+    }
 }

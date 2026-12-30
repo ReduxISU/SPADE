@@ -24,11 +24,10 @@ After the symbol "|" is a list of assertions or *constraints* which must be true
 - "subset" checks that the collection is a subset of the object on the right. An example is "A subset B" which constrains A to be a subset of B. 
 - "in" checks that the collection is one member of the object on the right. "K in N" constrains K to be one of the elements of N. "is" followed by an object other than a type means the same thing, so "u is N" and "e is N unorderedcross N" constrain u to be a node and e to be one edge.
 
-Constraints are checked in the order they are written (an "is multiset" first), and the first one that fails is reported.
+Constraints can also be negated with `not` and combined with `and`, `or`, `xor`, `nand`, `nor` and `xnor` (for example, `not N is int` or `N is set or N is list`). Constraints are checked in the order they are written (a positive `is multiset` first), and the first one that fails is reported.
 
 #### What a definition string can't say
 Every constraint in a definition string is checked when an instance is parsed. A definition string using something SPADE can't check is rejected with a `FormatException` when the `StringParser` is created, rather than accepted and silently ignored:
-- compound constraints such as "A is set or B is set" or "not A is int" (write simple constraints separated by commas; they must all hold);
 - a constraint on a name its set's format doesn't declare, such as "X is set" in "{N | X is set}", or a reference to a name no enclosing format declares;
 - a type SPADE doesn't check, such as "G is graph", or a type used as a set, such as "N in set" (write "N is set").
 

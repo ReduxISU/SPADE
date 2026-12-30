@@ -15,7 +15,6 @@ namespace SPADE;
 /// <remarks>
 /// Rejected, with a FormatException naming the definition and the construct:
 /// <list type="bullet">
-/// <item>compound constraints (and, or, not and the rest): parsing has no way to check them;</item>
 /// <item>a constraint on a name its set's format doesn't declare, or a reference to a name no enclosing format declares;</item>
 /// <item>a type parsing doesn't check, such as <c>G is graph</c>, and a type used as a set, such as <c>N in set</c>;</item>
 /// <item>a shape SPADE can't check, such as <c>tensor 0 int</c> (see <see cref="ShapeDescriptor.Read"/>).</item>
@@ -48,32 +47,49 @@ internal static class DefinitionValidator
 
         foreach (collParser.ConstraintContext constraint in set.constraint())
         {
-            string text = SourceText(constraint);
-            if (constraint.TERM() == null)
-            {
-                string op = constraint.NOT() != null ? "not" : constraint.BIN_LOG_OP().GetText();
-                throw Unchecked(definition, $"\"{text}\" combines constraints with {op}; write simple constraints separated by commas, which must all hold");
-            }
-
-            string subject = constraint.TERM().GetText();
-            if (!own.Contains(subject))
-                throw Unchecked(definition, $"\"{text}\" constrains {subject}, which the format {SourceText(format)} doesn't declare");
-
-            collParser.ObjectContext obj = constraint.@object();
-            if (obj.BUILT_IN() != null)
-            {
-                string type = obj.BUILT_IN().GetText();
-                if (!ConstraintDescriptor.TypeNames.Contains(type))
-                    throw Unchecked(definition, $"\"{text}\": {type} is not a type SPADE checks; it checks {string.Join(", ", ConstraintDescriptor.TypeNames)}");
-                if (constraint.DEFINITION().GetText() != "is")
-                    throw Unchecked(definition, $"\"{text}\": {type} is a type, so write \"{subject} is {type}\"");
-                continue;
-            }
-            // "formula" and "cnf" are plain words to the grammar, but after "is" they are types (#44).
-            if (obj.TERM() != null && constraint.DEFINITION().GetText() == "is" && FormulaParser.IsTypeWord(obj.TERM().GetText()))
-                continue;
-            CheckObject(definition, obj, visible, text);
+            CheckConstraint(definition, constraint, format, own, visible);
         }
+    }
+
+    private static void CheckConstraint(
+        string definition,
+        collParser.ConstraintContext constraint,
+        collParser.FormatContext format,
+        HashSet<string> own,
+        HashSet<string> visible)
+    {
+        if (constraint.NOT() != null)
+        {
+            CheckConstraint(definition, constraint.constraint(0), format, own, visible);
+            return;
+        }
+
+        if (constraint.BIN_LOG_OP() != null)
+        {
+            CheckConstraint(definition, constraint.constraint(0), format, own, visible);
+            CheckConstraint(definition, constraint.constraint(1), format, own, visible);
+            return;
+        }
+
+        string text = SourceText(constraint);
+        string subject = constraint.TERM().GetText();
+        if (!own.Contains(subject))
+            throw Unchecked(definition, $"\"{text}\" constrains {subject}, which the format {SourceText(format)} doesn't declare");
+
+        collParser.ObjectContext obj = constraint.@object();
+        if (obj.BUILT_IN() != null)
+        {
+            string type = obj.BUILT_IN().GetText();
+            if (!ConstraintDescriptor.TypeNames.Contains(type))
+                throw Unchecked(definition, $"\"{text}\": {type} is not a type SPADE checks; it checks {string.Join(", ", ConstraintDescriptor.TypeNames)}");
+            if (constraint.DEFINITION().GetText() != "is")
+                throw Unchecked(definition, $"\"{text}\": {type} is a type, so write \"{subject} is {type}\"");
+            return;
+        }
+        // "formula" and "cnf" are plain words to the grammar, but after "is" they are types (#44).
+        if (obj.TERM() != null && constraint.DEFINITION().GetText() == "is" && FormulaParser.IsTypeWord(obj.TERM().GetText()))
+            return;
+        CheckObject(definition, obj, visible, text);
     }
 
     private static void CheckObject(string definition, collParser.ObjectContext obj, HashSet<string> visible, string text)

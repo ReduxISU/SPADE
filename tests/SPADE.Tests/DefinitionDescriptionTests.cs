@@ -139,17 +139,40 @@ public class DefinitionDescriptionTests
         Assert.Equal(PartKind.Set, d["S"].Kind);
     }
 
-    // Types parsing doesn't check, compound constraints and constraints on unknown names used to be
+    // Types parsing doesn't check and constraints on unknown names used to be
     // described (or skipped) here while parsing ignored or crashed on them; now both reject them.
     [Theory]
     [InlineData("{(A,B,C) | B is set, C is graph}")]
     [InlineData("{(A,B) | B is text}")]
-    [InlineData("{(A,B) | A is set or B is set, not A is int}")]
+    [InlineData("{(A,B) | A is set or B is graph}")]
     [InlineData("{N | N is set, X is int}")]
     public void ConstraintsParsingCantCheckAreRejected(string definition)
     {
         FormatException e = Assert.Throws<FormatException>(() => Describe(definition));
         Assert.Contains("can't be checked", e.Message);
+    }
+
+    [Fact]
+    public void LogicalConstraintsReportPartKindsAndConstraintTexts()
+    {
+        DefinitionDescription conjunction = Describe("{(N,E,x) | N is set and E subset N cross N, x is string and not x is int}");
+        Assert.Equal(PartKind.Set, conjunction["N"].Kind);
+        Assert.Equal(PartKind.Subset, conjunction["E"].Kind);
+        Assert.Equal("N cross N", conjunction["E"].Of);
+        Assert.Equal(PartKind.String, conjunction["x"].Kind);
+        Assert.Equal(new[] { "N is set and E subset N cross N" }, conjunction["N"].Constraints);
+        Assert.Equal(new[] { "N is set and E subset N cross N" }, conjunction["E"].Constraints);
+
+        DefinitionDescription doubleNot = Describe("{N | not not N is int}");
+        Assert.Equal(PartKind.Int, doubleNot["N"].Kind);
+
+        DefinitionDescription sharedDisjunction = Describe("{(A,B,x) | A is set, B is set, x in A or x in B}");
+        Assert.Equal(PartKind.Member, sharedDisjunction["x"].Kind);
+        Assert.Null(sharedDisjunction["x"].Of);
+
+        DefinitionDescription mixedDisjunction = Describe("{N | N is set or N is list}");
+        Assert.Equal(PartKind.Any, mixedDisjunction["N"].Kind);
+        Assert.Equal(new[] { "N is set or N is list" }, mixedDisjunction["N"].Constraints);
     }
 
     // Every type the validator accepts is described as that type, never as Any.

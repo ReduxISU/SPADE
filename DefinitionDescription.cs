@@ -178,21 +178,41 @@ public class DefinitionDescription
         string outline = WalkOutline(format, new List<int>(), names);
         HashSet<string> nameSet = names.Select(n => n.name).ToHashSet();
 
-        // DefinitionValidator has made sure every constraint is simple and names a part.
-        Dictionary<string, List<collParser.ConstraintContext>> simple = new();
+        // DefinitionValidator has made sure every constraint names declared parts.
+        Dictionary<string, List<string>> constraintTexts = new();
+        Dictionary<string, PartFacts> factsByName = new();
         foreach (string name in nameSet)
-            simple[name] = new();
+        {
+            constraintTexts[name] = new();
+            factsByName[name] = new PartFacts();
+        }
+
         foreach (collParser.ConstraintContext constraint in set.constraint())
-            simple[constraint.TERM().GetText()].Add(constraint);
+        {
+            string topText = SourceText(constraint);
+            HashSet<string> mentioned = new();
+            CollectSubjects(constraint, mentioned);
+            foreach (string subject in mentioned)
+            {
+                if (constraintTexts.TryGetValue(subject, out List<string>? list))
+                    list.Add(topText);
+            }
+
+            Dictionary<string, PartFacts> extracted = ExtractFacts(constraint, negated: false, definition);
+            foreach (var (subject, facts) in extracted)
+            {
+                if (factsByName.TryGetValue(subject, out PartFacts? current))
+                    current.MergeSequential(facts);
+            }
+        }
 
         List<DefinitionPart> parts = new();
         HashSet<string> seen = new();
         foreach ((string name, List<int> path) in names)
         {
             if (!seen.Add(name)) continue;
-            (PartKind kind, string? of, ShapeDescriptor? shape) = Classify(simple[name], definition);
-            List<string> texts = simple[name].Select(c => SourceText(c)).ToList();
-            parts.Add(new DefinitionPart(name, kind, of, path.AsReadOnly(), texts.AsReadOnly(), shape));
+            (PartKind kind, string? of, ShapeDescriptor? shape) = factsByName[name].Resolve();
+            parts.Add(new DefinitionPart(name, kind, of, path.AsReadOnly(), constraintTexts[name].AsReadOnly(), shape));
         }
 
         return new DefinitionDescription(outline, parts);
@@ -221,74 +241,238 @@ public class DefinitionDescription
         return open + string.Join(",", texts) + close;
     }
 
-    // An "is set/multiset/list/int/number/string/formula/cnf/matrix/tensor" wins the kind; Of comes from the first subset, else the first membership.
-    private static (PartKind, string?, ShapeDescriptor?) Classify(List<collParser.ConstraintContext> constraints, string definition)
+    private sealed class PartFacts
     {
-        PartKind? type = null;
-        ShapeDescriptor? shape = null;
-        string? subsetOf = null;
-        string? memberOf = null;
+        public PartKind? Type;
+        public ShapeDescriptor? Shape;
+        public string? SubsetOf;
+        public string? MemberOf;
 
-        foreach (collParser.ConstraintContext constraint in constraints)
+        public void MergeSequential(PartFacts next)
         {
-            string relation = constraint.DEFINITION().GetText();
-            collParser.ObjectContext obj = constraint.@object();
-            string objText = SourceText(obj);
-
-            if (relation == "subset")
+            if (next.Shape != null && (Type == null || (Type == PartKind.List && Shape == null)))
             {
-                subsetOf ??= objText;
-                continue;
+                Shape = next.Shape;
+                Type = next.Type;
+            }
+            else if (Type == null && next.Type != null)
+            {
+                Type = next.Type;
             }
 
-            if (relation == "is")
-            {
-                if (obj.shaped() != null)
-                {
-                    // The first shape gives the kind, element type and sizes, and the tensor parsing returns. It also
-                    // says more than a plain "is list" written before it.
-                    if (type == null || (type == PartKind.List && shape == null))
-                    {
-                        shape = ShapeDescriptor.Read(obj.shaped(), definition);
-                        type = shape.Head == "list" ? PartKind.List : PartKind.Tensor;
-                    }
-                    continue;
-                }
-                if (obj.BUILT_IN() != null)
-                {
-                    PartKind? builtIn = objText switch
-                    {
-                        "set" => PartKind.Set,
-                        "multiset" => PartKind.Multiset,
-                        "list" => PartKind.List,
-                        "string" => PartKind.String,
-                        _ => null,
-                    };
-                    type ??= builtIn;
-                    continue;
-                }
-                if (obj.BUILT_IN_SET() != null)
-                {
-                    type ??= objText == "number" ? PartKind.Number : PartKind.Int;
-                    continue;
-                }
-                // "formula" and "cnf" are plain words to the grammar (#44).
-                if (obj.TERM() != null && FormulaParser.IsTypeWord(objText))
-                {
-                    type ??= objText == "cnf" ? PartKind.Cnf : PartKind.Formula;
-                    continue;
-                }
-            }
-
-            // "is X" / "in X": a member of another part or of a set expression.
-            memberOf ??= objText;
+            SubsetOf ??= next.SubsetOf;
+            MemberOf ??= next.MemberOf;
         }
 
-        string? of = subsetOf ?? memberOf;
-        if (type != null) return (type.Value, of, shape);
-        if (subsetOf != null) return (PartKind.Subset, subsetOf, null);
-        if (memberOf != null) return (PartKind.Member, memberOf, null);
-        return (PartKind.Any, null, null);
+        public (PartKind Kind, string? Of, ShapeDescriptor? Shape) Resolve()
+        {
+            string? of = SubsetOf ?? MemberOf;
+            if (Type != null) return (Type.Value, of, Shape);
+            if (SubsetOf != null) return (PartKind.Subset, SubsetOf, null);
+            if (MemberOf != null) return (PartKind.Member, MemberOf, null);
+            return (PartKind.Any, null, null);
+        }
+
+        public static PartFacts? IntersectDisjunction(PartFacts left, PartFacts right)
+        {
+            var (leftKind, _, leftShape) = left.Resolve();
+            var (rightKind, _, rightShape) = right.Resolve();
+            if (leftKind == PartKind.Any || leftKind != rightKind)
+                return null;
+
+            PartFacts common = new();
+            if (leftKind == PartKind.Subset)
+            {
+                // Same kind (Subset); keep Of only when both branches name the same target, else empty sentinel?
+                // Wait: DefinitionPart.ToString prints "Name: Subset" when Of is null, or "Name: Subset of X" when Of != null!
+                common.Type = PartKind.Subset;
+                common.SubsetOf = left.SubsetOf == right.SubsetOf ? left.SubsetOf : null;
+                return common;
+            }
+            if (leftKind == PartKind.Member)
+            {
+                common.Type = PartKind.Member;
+                common.MemberOf = left.MemberOf == right.MemberOf ? left.MemberOf : null;
+                return common;
+            }
+
+            common.Type = leftKind;
+            if (leftShape != null && rightShape != null
+                && leftShape.Head == rightShape.Head
+                && leftShape.ElementType == rightShape.ElementType
+                && leftShape.Rank == rightShape.Rank
+                && leftShape.Sizes.SequenceEqual(rightShape.Sizes))
+            {
+                common.Shape = leftShape;
+            }
+            else if (leftKind == PartKind.Tensor)
+            {
+                // Two tensor shapes that disagree on rank or element type cannot share one Tensor metadata.
+                return null;
+            }
+
+            if (left.SubsetOf != null && left.SubsetOf == right.SubsetOf)
+                common.SubsetOf = left.SubsetOf;
+            if (left.MemberOf != null && left.MemberOf == right.MemberOf)
+                common.MemberOf = left.MemberOf;
+            return common;
+        }
+    }
+
+    private static void CollectSubjects(collParser.ConstraintContext constraint, HashSet<string> subjects)
+    {
+        if (constraint.NOT() != null)
+        {
+            CollectSubjects(constraint.constraint(0), subjects);
+            return;
+        }
+        if (constraint.BIN_LOG_OP() != null)
+        {
+            CollectSubjects(constraint.constraint(0), subjects);
+            CollectSubjects(constraint.constraint(1), subjects);
+            return;
+        }
+        subjects.Add(constraint.TERM().GetText());
+    }
+
+    private static Dictionary<string, PartFacts> ExtractFacts(collParser.ConstraintContext constraint, bool negated, string definition)
+    {
+        if (constraint.NOT() != null)
+            return ExtractFacts(constraint.constraint(0), !negated, definition);
+
+        if (constraint.BIN_LOG_OP() != null)
+        {
+            string op = constraint.BIN_LOG_OP().GetText();
+            collParser.ConstraintContext left = constraint.constraint(0);
+            collParser.ConstraintContext right = constraint.constraint(1);
+
+            if ((op == "and" && !negated) || (op == "or" && negated))
+                return MergeConjunction(ExtractFacts(left, negated, definition), ExtractFacts(right, negated, definition));
+
+            if (op == "nor" && !negated)
+                return MergeConjunction(ExtractFacts(left, true, definition), ExtractFacts(right, true, definition));
+
+            if ((op == "or" && !negated) || (op == "and" && negated))
+                return MergeDisjunction(ExtractFacts(left, negated, definition), ExtractFacts(right, negated, definition));
+
+            if (op == "nand")
+            {
+                return negated
+                    ? MergeConjunction(ExtractFacts(left, false, definition), ExtractFacts(right, false, definition))
+                    : MergeDisjunction(ExtractFacts(left, true, definition), ExtractFacts(right, true, definition));
+            }
+
+            if (op == "nor" && negated)
+                return MergeDisjunction(ExtractFacts(left, false, definition), ExtractFacts(right, false, definition));
+
+            if ((op == "xor" && !negated) || (op == "xnor" && negated))
+            {
+                var branch1 = MergeConjunction(ExtractFacts(left, false, definition), ExtractFacts(right, true, definition));
+                var branch2 = MergeConjunction(ExtractFacts(left, true, definition), ExtractFacts(right, false, definition));
+                return MergeDisjunction(branch1, branch2);
+            }
+
+            // xnor (or negated xor): either both hold or neither holds, so neither branch is guaranteed positively.
+            return new Dictionary<string, PartFacts>();
+        }
+
+        Dictionary<string, PartFacts> result = new();
+        if (negated) return result;
+
+        string subject = constraint.TERM().GetText();
+        result[subject] = ClassifyLeaf(constraint, definition);
+        return result;
+    }
+
+    private static Dictionary<string, PartFacts> MergeConjunction(
+        Dictionary<string, PartFacts> left,
+        Dictionary<string, PartFacts> right)
+    {
+        Dictionary<string, PartFacts> merged = new();
+        foreach (var (k, v) in left)
+        {
+            PartFacts copy = new();
+            copy.MergeSequential(v);
+            merged[k] = copy;
+        }
+        foreach (var (k, v) in right)
+        {
+            if (!merged.TryGetValue(k, out PartFacts? existing))
+            {
+                existing = new PartFacts();
+                merged[k] = existing;
+            }
+            existing.MergeSequential(v);
+        }
+        return merged;
+    }
+
+    private static Dictionary<string, PartFacts> MergeDisjunction(
+        Dictionary<string, PartFacts> left,
+        Dictionary<string, PartFacts> right)
+    {
+        Dictionary<string, PartFacts> common = new();
+        foreach (var (k, leftFacts) in left)
+        {
+            if (right.TryGetValue(k, out PartFacts? rightFacts)
+                && PartFacts.IntersectDisjunction(leftFacts, rightFacts) is PartFacts shared)
+            {
+                common[k] = shared;
+            }
+        }
+        return common;
+    }
+
+    // An "is set/multiset/list/int/number/string/formula/cnf/matrix/tensor" wins the kind; Of comes from the first subset, else the first membership.
+    private static PartFacts ClassifyLeaf(collParser.ConstraintContext constraint, string definition)
+    {
+        PartFacts facts = new();
+        string relation = constraint.DEFINITION().GetText();
+        collParser.ObjectContext obj = constraint.@object();
+        string objText = SourceText(obj);
+
+        if (relation == "subset")
+        {
+            facts.SubsetOf = objText;
+            return facts;
+        }
+
+        if (relation == "is")
+        {
+            if (obj.shaped() != null)
+            {
+                facts.Shape = ShapeDescriptor.Read(obj.shaped(), definition);
+                facts.Type = facts.Shape.Head == "list" ? PartKind.List : PartKind.Tensor;
+                return facts;
+            }
+            if (obj.BUILT_IN() != null)
+            {
+                facts.Type = objText switch
+                {
+                    "set" => PartKind.Set,
+                    "multiset" => PartKind.Multiset,
+                    "list" => PartKind.List,
+                    "string" => PartKind.String,
+                    _ => null,
+                };
+                return facts;
+            }
+            if (obj.BUILT_IN_SET() != null)
+            {
+                facts.Type = objText == "number" ? PartKind.Number : PartKind.Int;
+                return facts;
+            }
+            // "formula" and "cnf" are plain words to the grammar (#44).
+            if (obj.TERM() != null && FormulaParser.IsTypeWord(objText))
+            {
+                facts.Type = objText == "cnf" ? PartKind.Cnf : PartKind.Formula;
+                return facts;
+            }
+        }
+
+        // "is X" / "in X": a member of another part or of a set expression.
+        facts.MemberOf = objText;
+        return facts;
     }
 
     // A rule's text as written in the definition string, spacing included.

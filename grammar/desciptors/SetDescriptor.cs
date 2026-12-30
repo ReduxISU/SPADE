@@ -106,6 +106,10 @@ class SetDescriptor
                 SizeBindings sizes = new(map, formatDescriptor.names);
                 foreach (ConstraintDescriptor constraintDescriptor in constraintDescriptors)
                 {
+                    constraintDescriptor.ApplyPositiveMultisets(map, sizes);
+                }
+                foreach (ConstraintDescriptor constraintDescriptor in constraintDescriptors)
+                {
                     constraintDescriptor.check(map, sizes);
                 }
                 return true;

@@ -142,6 +142,21 @@ class codeGen : IcollListener
     /// <param name="context">The parse tree.</param>
     public void ExitConstraint([NotNull] collParser.ConstraintContext context)
     {
+        if (context.NOT() != null)
+        {
+            ConstraintDescriptor operand = constraintDescriptorStack.Pop();
+            constraintDescriptorStack.Push(ConstraintDescriptor.Not(operand, scopeTensors, SourceText(context)));
+            return;
+        }
+
+        if (context.BIN_LOG_OP() != null)
+        {
+            ConstraintDescriptor right = constraintDescriptorStack.Pop();
+            ConstraintDescriptor left = constraintDescriptorStack.Pop();
+            constraintDescriptorStack.Push(ConstraintDescriptor.Binary(context.BIN_LOG_OP().GetText(), left, right, scopeTensors, SourceText(context)));
+            return;
+        }
+
         if (context.@object().shaped() != null)
         {
             ShapeDescriptor shape = ShapeDescriptor.Read(context.@object().shaped(), definition);

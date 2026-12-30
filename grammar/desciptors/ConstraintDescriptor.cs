@@ -16,6 +16,15 @@ class ConstraintDescriptor
     ShapeDescriptor? shape;
     Dictionary<string, Tensor>? tensors;
 
+    // For logical constraints (#40): "not C", or "A <op> B" where <op> is and, or, xor, nand, nor or xnor.
+    String? logicalOp;
+    ConstraintDescriptor? leftOperand;
+    ConstraintDescriptor? rightOperand;
+
+    // The first part named in this constraint, and the unique part when every leaf names the same part.
+    internal string FirstPart { get; }
+    internal string? SinglePart { get; }
+
     public ConstraintDescriptor(String _term, ShapeDescriptor _shape, Dictionary<string, Tensor> _tensors, String _text)
     {
         term = _term;
@@ -23,6 +32,8 @@ class ConstraintDescriptor
         shape = _shape;
         tensors = _tensors;
         text = _text;
+        FirstPart = _term;
+        SinglePart = _term;
     }
 
     public ConstraintDescriptor(String _term, String _definition, SetDescriptor _set, String _text)
@@ -31,6 +42,8 @@ class ConstraintDescriptor
         definition = _definition;
         set = _set;
         text = _text;
+        FirstPart = _term;
+        SinglePart = _term;
     }
 
     public ConstraintDescriptor(String _term, String _definition, String _built_in, String _text)
@@ -39,6 +52,43 @@ class ConstraintDescriptor
         definition = _definition;
         built_in = _built_in;
         text = _text;
+        FirstPart = _term;
+        SinglePart = _term;
+    }
+
+    private ConstraintDescriptor(
+        string op,
+        ConstraintDescriptor left,
+        ConstraintDescriptor? right,
+        Dictionary<string, Tensor> scopeTensors,
+        string constraintText)
+    {
+        logicalOp = op;
+        leftOperand = left;
+        rightOperand = right;
+        tensors = scopeTensors;
+        text = constraintText;
+        FirstPart = left.FirstPart;
+        SinglePart = right == null
+            ? left.SinglePart
+            : (left.SinglePart != null && left.SinglePart == right.SinglePart ? left.SinglePart : null);
+        term = SinglePart ?? FirstPart;
+        definition = "";
+    }
+
+    public static ConstraintDescriptor Not(ConstraintDescriptor operand, Dictionary<string, Tensor> scopeTensors, string text)
+    {
+        return new ConstraintDescriptor("not", operand, null, scopeTensors, text);
+    }
+
+    public static ConstraintDescriptor Binary(
+        string op,
+        ConstraintDescriptor left,
+        ConstraintDescriptor right,
+        Dictionary<string, Tensor> scopeTensors,
+        string text)
+    {
+        return new ConstraintDescriptor(op, left, right, scopeTensors, text);
     }
 
     // Values in error messages and error properties are shortened, so a huge instance doesn't make
@@ -54,22 +104,296 @@ class ConstraintDescriptor
     internal static readonly string[] TypeNames = { "set", "multiset", "list", "int", "number", "string", "formula", "cnf" };
 
     // "N is multiset" changes how N is read, so it runs before the other constraints (#1).
-    public bool DeclaresMultiset => definition == "is" && built_in == "multiset";
+    public bool DeclaresMultiset => IsPositiveMultiset(negated: false);
+
+    private bool IsPositiveMultiset(bool negated)
+    {
+        if (logicalOp == null)
+            return !negated && definition == "is" && built_in == "multiset";
+
+        if (logicalOp == "not")
+            return leftOperand!.IsPositiveMultiset(!negated);
+
+        return (logicalOp, negated) switch
+        {
+            ("and", false) => leftOperand!.IsPositiveMultiset(false) || rightOperand!.IsPositiveMultiset(false),
+            ("or", true) => leftOperand!.IsPositiveMultiset(true) || rightOperand!.IsPositiveMultiset(true),
+            ("nor", false) => leftOperand!.IsPositiveMultiset(true) || rightOperand!.IsPositiveMultiset(true),
+            _ => false,
+        };
+    }
+
+    internal void ApplyPositiveMultisets(Dictionary<string, UtilCollection> map, SizeBindings sizes, bool negated = false)
+    {
+        if (logicalOp == null)
+        {
+            if (!negated && definition == "is" && built_in == "multiset")
+                check(map, sizes);
+            return;
+        }
+
+        if (logicalOp == "not")
+        {
+            leftOperand!.ApplyPositiveMultisets(map, sizes, !negated);
+            return;
+        }
+
+        if ((logicalOp == "and" && !negated) || (logicalOp == "or" && negated))
+        {
+            leftOperand!.ApplyPositiveMultisets(map, sizes, negated);
+            rightOperand!.ApplyPositiveMultisets(map, sizes, negated);
+        }
+        else if (logicalOp == "nor" && !negated)
+        {
+            leftOperand!.ApplyPositiveMultisets(map, sizes, true);
+            rightOperand!.ApplyPositiveMultisets(map, sizes, true);
+        }
+    }
 
     // The failure belongs to this constraint's name, so a caller can find the part without reading
     // the message (#19). The element is shortened like the message, since a server may echo it.
     private SpadeParseException Failure(string reason, UtilCollection element, (string Value, string Part)? missing = null, Exception? cause = null)
     {
+        return FailureForPart(term, reason, Describe(element), missing, cause);
+    }
+
+    private SpadeParseException FailureForPart(string partName, string reason, string? elementText, (string Value, string Part)? missing = null, Exception? cause = null)
+    {
         string message = $"Constraint {text} failed: {reason}";
         return new SpadeParseException(message, cause)
         {
-            Part = term,
-            Element = Describe(element),
+            Part = partName,
+            Element = elementText,
             MissingValue = missing?.Value,
             ExpectedIn = missing?.Part,
         };
     }
 
+    private static string ReasonOf(SpadeParseException error, string subText)
+    {
+        string prefix = $"Constraint {subText} failed: ";
+        return error.Message.StartsWith(prefix, StringComparison.Ordinal)
+            ? error.Message.Substring(prefix.Length)
+            : error.Message;
+    }
+
+    private readonly struct EvalSnapshot
+    {
+        public readonly Dictionary<string, UtilCollection> Map;
+        public readonly Dictionary<string, Tensor>? Tensors;
+        public readonly Dictionary<string, (int Value, string From)> Sizes;
+
+        public EvalSnapshot(
+            Dictionary<string, UtilCollection> map,
+            Dictionary<string, Tensor>? tensors,
+            SizeBindings sizes)
+        {
+            Map = new Dictionary<string, UtilCollection>(map);
+            Tensors = tensors != null ? new Dictionary<string, Tensor>(tensors) : null;
+            Sizes = sizes.Snapshot();
+        }
+
+        public void Restore(
+            Dictionary<string, UtilCollection> map,
+            Dictionary<string, Tensor>? targetTensors,
+            SizeBindings sizes)
+        {
+            map.Clear();
+            foreach (var (k, v) in Map)
+                map[k] = v;
+
+            if (targetTensors != null && Tensors != null)
+            {
+                targetTensors.Clear();
+                foreach (var (k, v) in Tensors)
+                    targetTensors[k] = v;
+            }
+
+            sizes.Restore(Sizes);
+        }
+    }
+
+    private static bool TryCheck(
+        ConstraintDescriptor descriptor,
+        Dictionary<string, UtilCollection> map,
+        SizeBindings sizes,
+        out SpadeParseException? failure)
+    {
+        try
+        {
+            descriptor.ApplyPositiveMultisets(map, sizes);
+            descriptor.check(map, sizes);
+            failure = null;
+            return true;
+        }
+        catch (SpadeParseException e)
+        {
+            failure = e;
+            return false;
+        }
+    }
+
+    private void CheckLogical(Dictionary<string, UtilCollection> map, SizeBindings sizes)
+    {
+        ConstraintDescriptor left = leftOperand!;
+        if (logicalOp == "not")
+        {
+            EvalSnapshot snap = new(map, tensors, sizes);
+            bool innerHeld = TryCheck(left, map, sizes, out _);
+            snap.Restore(map, tensors, sizes);
+            if (innerHeld)
+            {
+                string part = SinglePart ?? FirstPart;
+                string elem = Describe(map[part]);
+                string reason = SinglePart != null
+                    ? $"{elem} satisfied {left.text}"
+                    : $"{left.text} held";
+                throw FailureForPart(part, reason, elem);
+            }
+            return;
+        }
+
+        ConstraintDescriptor right = rightOperand!;
+        switch (logicalOp)
+        {
+            case "and":
+                left.check(map, sizes);
+                right.check(map, sizes);
+                return;
+
+            case "or":
+            {
+                EvalSnapshot before = new(map, tensors, sizes);
+                if (TryCheck(left, map, sizes, out SpadeParseException? leftErr))
+                    return;
+                before.Restore(map, tensors, sizes);
+                if (TryCheck(right, map, sizes, out SpadeParseException? rightErr))
+                    return;
+                before.Restore(map, tensors, sizes);
+
+                string part = SinglePart ?? leftErr!.Part ?? FirstPart;
+                string? elem = (SinglePart != null && leftErr!.Part == SinglePart ? leftErr.Element : null)
+                    ?? leftErr!.Element
+                    ?? Describe(map[part]);
+                (string Value, string Part)? missing = leftErr!.MissingValue != null && leftErr.ExpectedIn != null
+                    ? (leftErr.MissingValue, leftErr.ExpectedIn)
+                    : null;
+                throw FailureForPart(
+                    part,
+                    $"{ReasonOf(leftErr, left.text)}; {ReasonOf(rightErr!, right.text)}",
+                    elem,
+                    missing,
+                    leftErr);
+            }
+
+            case "xor":
+            {
+                EvalSnapshot baseSnap = new(map, tensors, sizes);
+                bool leftOk = TryCheck(left, map, sizes, out SpadeParseException? leftErr);
+                EvalSnapshot afterLeft = new(map, tensors, sizes);
+                baseSnap.Restore(map, tensors, sizes);
+
+                bool rightOk = TryCheck(right, map, sizes, out SpadeParseException? rightErr);
+                EvalSnapshot afterRight = new(map, tensors, sizes);
+                baseSnap.Restore(map, tensors, sizes);
+
+                if (leftOk && !rightOk)
+                {
+                    afterLeft.Restore(map, tensors, sizes);
+                    return;
+                }
+                if (!leftOk && rightOk)
+                {
+                    afterRight.Restore(map, tensors, sizes);
+                    return;
+                }
+                if (leftOk && rightOk)
+                {
+                    string part = SinglePart ?? FirstPart;
+                    throw FailureForPart(part, $"both {left.text} and {right.text} held", Describe(map[part]));
+                }
+                else
+                {
+                    string part = SinglePart ?? leftErr!.Part ?? FirstPart;
+                    string? elem = leftErr!.Element ?? Describe(map[part]);
+                    throw FailureForPart(
+                        part,
+                        $"{ReasonOf(leftErr, left.text)}; {ReasonOf(rightErr!, right.text)}",
+                        elem,
+                        cause: leftErr);
+                }
+            }
+
+            case "nand":
+            {
+                EvalSnapshot snap = new(map, tensors, sizes);
+                bool bothHeld = TryCheck(left, map, sizes, out _) && TryCheck(right, map, sizes, out _);
+                snap.Restore(map, tensors, sizes);
+                if (bothHeld)
+                {
+                    string part = SinglePart ?? FirstPart;
+                    throw FailureForPart(part, $"both {left.text} and {right.text} held", Describe(map[part]));
+                }
+                return;
+            }
+
+            case "nor":
+            {
+                EvalSnapshot snap = new(map, tensors, sizes);
+                bool leftOk = TryCheck(left, map, sizes, out _);
+                snap.Restore(map, tensors, sizes);
+                if (leftOk)
+                {
+                    string part = left.SinglePart ?? SinglePart ?? left.FirstPart;
+                    throw FailureForPart(part, $"{left.text} held", Describe(map[part]));
+                }
+
+                bool rightOk = TryCheck(right, map, sizes, out _);
+                snap.Restore(map, tensors, sizes);
+                if (rightOk)
+                {
+                    string part = right.SinglePart ?? SinglePart ?? right.FirstPart;
+                    throw FailureForPart(part, $"{right.text} held", Describe(map[part]));
+                }
+                return;
+            }
+
+            case "xnor":
+            {
+                EvalSnapshot baseSnap = new(map, tensors, sizes);
+                bool leftOk = TryCheck(left, map, sizes, out SpadeParseException? leftErr);
+                if (leftOk)
+                {
+                    if (TryCheck(right, map, sizes, out SpadeParseException? rightErr))
+                        return;
+                    baseSnap.Restore(map, tensors, sizes);
+                    string part = rightErr!.Part ?? SinglePart ?? right.FirstPart;
+                    throw FailureForPart(
+                        part,
+                        $"{left.text} held while {ReasonOf(rightErr, right.text)}",
+                        rightErr.Element ?? Describe(map[part]),
+                        cause: rightErr);
+                }
+                else
+                {
+                    baseSnap.Restore(map, tensors, sizes);
+                    bool rightOk = TryCheck(right, map, sizes, out _);
+                    baseSnap.Restore(map, tensors, sizes);
+                    if (!rightOk)
+                        return;
+                    string part = leftErr!.Part ?? SinglePart ?? left.FirstPart;
+                    throw FailureForPart(
+                        part,
+                        $"{right.text} held while {ReasonOf(leftErr, left.text)}",
+                        leftErr.Element ?? Describe(map[part]),
+                        cause: leftErr);
+                }
+            }
+
+            default:
+                throw new InvalidOperationException($"Constraint {text} uses unsupported logical operator {logicalOp}");
+        }
+    }
 
     // "K in N" and "K is N" (or any set expression): K must be one of the set's members.
     private void CheckMember(Dictionary<string, UtilCollection> map)
@@ -103,6 +427,12 @@ class ConstraintDescriptor
     /// </summary>
     public void check(Dictionary<string, UtilCollection> map, SizeBindings sizes)
     {
+        if (logicalOp != null)
+        {
+            CheckLogical(map, sizes);
+            return;
+        }
+
         switch (definition)
         {
             case "is":
@@ -132,7 +462,10 @@ class ConstraintDescriptor
                             {
                                 throw Failure($"{Describe(map[term])} is not a multiset", map[term]);
                             }
-                            map[term] = map[term].AsMultiset();
+                            if (!map[term].IsMultiset())
+                            {
+                                map[term] = map[term].AsMultiset();
+                            }
                             break;
                         case "int":
                             if (!map[term].IsValue() || !IntValue.TryParse(map[term].ToString(), out _))
