@@ -216,9 +216,8 @@ public class DefinitionDescription
             texts.Add(WalkOutline(children[i], path, names));
             path.RemoveAt(path.Count - 1);
         }
-        string open = format.Start.Text;
-        string close = open == "{" ? "}" : ")";
-        return open + string.Join(",", texts) + close;
+        // Always a list: DefinitionValidator rejects a format that names the elements of a set.
+        return "(" + string.Join(",", texts) + ")";
     }
 
     // An "is set/multiset/list/int/number/string/formula/cnf/matrix/tensor" wins the kind; Of comes from the first subset, else the first membership.
